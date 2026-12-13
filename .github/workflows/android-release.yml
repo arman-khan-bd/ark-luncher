@@ -64,11 +64,13 @@ jobs:
       - name: Run unit tests and build APKs
         run: |
           set -o pipefail
-          gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain 2>&1 | tee gradle-build.log || {
-            echo "=== KOTLIN / GRADLE ERRORS ==="
-            grep -E '^(e: |> Task .* FAILED|FAILURE:|\* What went wrong:)' -A 4 gradle-build.log | head -n 120
+          if ! gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain 2>&1 | tee gradle-build.log; then
+            echo "=== MATCHED ERROR LINES ==="
+            grep -iE '(\.kt:[0-9]+|e:|unresolved|mismatch|overload|override|expect|none of the)' gradle-build.log | tail -n 80 || true
+            echo "=== ISOLATED :app:compileDebugKotlin OUTPUT ==="
+            gradle :app:compileDebugKotlin --no-daemon --console=plain 2>&1 | grep -v 'UP-TO-DATE' | head -n 120 || true
             exit 1
-          }
+          fi
 
       - name: Build release App Bundle (AAB) when signed
         if: ${{ env.HAS_KEYSTORE == 'true' }}
