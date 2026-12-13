@@ -56,7 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -445,7 +445,7 @@ private fun CircularHudClock(
             val arcSize = Size(size.width - arcInset * 2f, size.height - arcInset * 2f)
             if (secSweep > 0f) {
                 drawIntoCanvas { canvas ->
-                    val glow = Paint().asFrameworkPaint().apply {
+                    val glow = android.graphics.Paint().apply {
                         isAntiAlias = true
                         style = android.graphics.Paint.Style.STROKE
                         strokeWidth = 3.dp.toPx()

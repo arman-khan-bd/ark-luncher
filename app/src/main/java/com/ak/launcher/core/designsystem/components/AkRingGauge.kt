@@ -16,7 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -78,7 +78,7 @@ fun AkRingGauge(
 
             if (active && tokens.glowEnabled && sweep > 0f) {
                 drawIntoCanvas { canvas ->
-                    val glowPaint = Paint().asFrameworkPaint().apply {
+                    val glowPaint = android.graphics.Paint().apply {
                         isAntiAlias = true
                         style = android.graphics.Paint.Style.STROKE
                         strokeCap = android.graphics.Paint.Cap.ROUND

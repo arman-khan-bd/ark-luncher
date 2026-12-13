@@ -30,7 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -288,7 +288,7 @@ private fun BatteryDotWaveRing(
             val sweep = 360f * progress
             if ((isCharging || isLow) && sweep > 0f) {
                 drawIntoCanvas { canvas ->
-                    val glowPaint = Paint().asFrameworkPaint().apply {
+                    val glowPaint = android.graphics.Paint().apply {
                         isAntiAlias = true
                         style = android.graphics.Paint.Style.STROKE
                         strokeCap = android.graphics.Paint.Cap.ROUND

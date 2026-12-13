@@ -7,7 +7,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -67,7 +67,7 @@ fun Modifier.akActiveGlow(
         val radiusPx = glowRadius.toPx()
         val cutPx = cornerCut.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
         drawIntoCanvas { canvas ->
-            val frameworkPaint = Paint().asFrameworkPaint().apply {
+            val frameworkPaint = android.graphics.Paint().apply {
                 isAntiAlias = true
                 style = android.graphics.Paint.Style.STROKE
                 strokeWidth = 3.dp.toPx()
