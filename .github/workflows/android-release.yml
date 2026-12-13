@@ -66,12 +66,20 @@ jobs:
           set -o pipefail
           if ! gradle testDebugUnitTest :app:lintDebug assembleDebug assembleRelease --no-daemon --console=plain 2>&1 | tee full_gradle.log; then
             echo "=== FAILED TASKS & ERRORS SUMMARY ==="
-            grep -nE '(^> Task .* FAILED|^e: |\.kt:[0-9]+|FAILED$|AssertionError|RuntimeException|Exception:|Caused by:|R8:|ERROR:)' -A 2 full_gradle.log | tail -n 70 || true
+            FAILED_SUMMARY="$(grep -nE '(^> Task .* FAILED|^e: |\.kt:[0-9]+|FAILED$|AssertionError|RuntimeException|Exception:|Caused by:|Manifest merger failed|ERROR:|error:)' -A 2 full_gradle.log | tail -n 30 || true)"
+            echo "$FAILED_SUMMARY"
+            while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::$line"
+            done <<< "$FAILED_SUMMARY"
             exit 1
           fi
           if [ -f app/build/reports/lint-results-debug.txt ] && grep -q '\[NewApi\]' app/build/reports/lint-results-debug.txt; then
             echo "=== ANDROID LINT NewApi ERRORS FOUND ==="
-            grep -n '\[NewApi\]' -A 3 app/build/reports/lint-results-debug.txt
+            LINT_LINES="$(grep -n '\[NewApi\]' -A 3 app/build/reports/lint-results-debug.txt)"
+            echo "$LINT_LINES"
+            while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::$line"
+            done <<< "$LINT_LINES"
             exit 1
           fi
 
