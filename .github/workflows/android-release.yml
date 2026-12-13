@@ -66,11 +66,11 @@ jobs:
           set -o pipefail
           if ! gradle testDebugUnitTest :app:lintDebug assembleDebug assembleRelease --no-daemon --stacktrace --console=plain 2>&1 | tee full_gradle.log; then
             echo "=== FAILED TASKS & ERRORS SUMMARY ==="
-            FAILED_SUMMARY="$(grep -nE '(^> Task .* FAILED|^e: |\.kt:[0-9]+|FAILED$|AssertionError|RuntimeException|Exception:|JsonDecodingException|Caused by:|Manifest merger failed|ERROR:|error:)' -A 25 full_gradle.log | tail -n 80 || true)"
+            FAILED_SUMMARY="$(grep -nE '(^> Task .* FAILED|^e: |\.kt:[0-9]+|FAILED$|AssertionError|RuntimeException|Exception:|JsonDecodingException|Caused by:|Manifest merger failed|ERROR:|error:)' -A 20 full_gradle.log | grep -vE 'at (org\.gradle\.|java\.|jdk\.)' | tail -n 35 || true)"
             echo "$FAILED_SUMMARY"
             while IFS= read -r line; do
               [ -n "$line" ] && echo "::error::$line"
-            done <<< "$FAILED_SUMMARY"
+            done <<< "$(echo "$FAILED_SUMMARY" | head -n 10)"
             exit 1
           fi
           if [ -f app/build/reports/lint-results-debug.txt ] && grep -q '\[NewApi\]' app/build/reports/lint-results-debug.txt; then
