@@ -41,7 +41,7 @@ import com.ak.launcher.core.database.entity.QuickNoteEntity
         AppNotificationRuleEntity::class,
     ],
     version = 8,
-    exportSchema = true,
+    exportSchema = false,
 )
 abstract class AkDatabase : RoomDatabase() {
     abstract fun pinnedAppDao(): PinnedAppDao
