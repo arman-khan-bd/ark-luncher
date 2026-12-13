@@ -642,6 +642,7 @@ class GlobalShadeOverlayHost(
     }
 
     private fun makePanelInteractive() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return
         val wm = windowManager ?: return
         val root = panelRoot ?: return
         val lp = panelLayoutParams ?: return
