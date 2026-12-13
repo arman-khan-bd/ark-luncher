@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Required for an Android Home launcher to enumerate launchable apps -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+    <!-- Normal permission to observe real network transport state -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Used by the Weather widget (Open-Meteo API) only -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Requested just-in-time only when the user enables the Calendar widget; optional if denied -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+
+    <!-- Optional user-granted access for Do Not Disturb tile in System log panel -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+
+    <!-- Optional user-granted access for system-wide brightness & auto-rotation toggles -->
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Optional user-granted access for real daily App Usage Gauge -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Reconcile launcher Room layout with installed apps after device restart -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Normal permission enabling BiometricPrompt for hidden apps folder -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <!-- Normal permission used for optional tactile key vibration -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Requested just-in-time only when Contacts or 'call <name>' is used; optional if denied -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+
+    <!-- Requested just-in-time only when adding, editing, starring, or deleting a contact -->
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+
+    <!-- Requested just-in-time only when 'locate me' is run; optional if denied -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <intent>
+            <action android:name="org.adw.launcher.THEMES" />
+        </intent>
+        <intent>
+            <action android:name="com.novalauncher.THEME" />
+        </intent>
+        <intent>
+            <action android:name="com.gau.go.launcherex.theme" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".AkLauncherApp"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.AkLauncher">
+
+        <activity
+            android:name=".MainActivity"
+            android:clearTaskOnLaunch="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:stateNotNeeded="true"
+            android:windowSoftInputMode="adjustNothing">
+
+            <!-- Standard app entry for testing before setting as default Home -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Android Home Launcher registration -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <!-- Optional notification mirror; user enables in Android Settings if desired -->
+        <service
+            android:name=".feature.notifications.AkNotificationListener"
+            android:exported="false"
+            android:label="@string/notification_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Optional accessibility service used solely for opening the system Power Menu -->
+        <service
+            android:name=".core.system.AkAccessibilityService"
+            android:exported="false"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/ak_accessibility_config" />
+        </service>
+
+        <!-- Unified ak luncher system IME (optional; enabled by user in Android Keyboard Settings) -->
+        <service
+            android:name=".feature.keyboard.ime.AkInputMethodService"
+            android:exported="true"
+            android:label="@string/ime_service_label"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/ak_method" />
+        </service>
+
+        <!-- Reconciles launcher layout after phone restart or app update -->
+        <receiver
+            android:name=".core.system.BootCompletedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+
+</manifest>

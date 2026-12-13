@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Original geometric AK console reticle emblem -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,22 L80,37 L80,71 L54,86 L28,71 L28,37 Z"
+        android:strokeColor="#26E6FF"
+        android:strokeWidth="2.4" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M39,66 L48,42 L57,66 M42,58 L54,58 M61,42 L61,66 M61,54 L70,42 M61,54 L70,66"
+        android:strokeColor="#D9F8FF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.6" />
+</vector>
