@@ -64,11 +64,14 @@ jobs:
       - name: Run unit tests and build APKs
         run: |
           set -o pipefail
-          if ! gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain 2>&1 | tee gradle-build.log; then
-            echo "=== MATCHED ERROR LINES ==="
-            grep -iE '(\.kt:[0-9]+|e:|unresolved|mismatch|overload|override|expect|none of the)' gradle-build.log | tail -n 80 || true
-            echo "=== ISOLATED :app:compileDebugKotlin OUTPUT ==="
-            gradle :app:compileDebugKotlin --no-daemon --console=plain 2>&1 | grep -v 'UP-TO-DATE' | head -n 120 || true
+          if ! gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain; then
+            gradle :app:compileDebugKotlin --no-daemon --console=plain > compile_plain.log 2>&1 || true
+            echo "=== :app:compileDebugKotlin OUTPUT ==="
+            awk '/^> Task :app:compileDebugKotlin/,/^\* What went wrong:/' compile_plain.log | tail -n 50
+            if ! grep -q '\.kt:' compile_plain.log; then
+              echo "=== :app:compileDebugKotlin --info ERRORS ==="
+              gradle :app:compileDebugKotlin --no-daemon --console=plain --info 2>&1 | grep -iE '(\.kt:[0-9]+|e: |unresolved|mismatch|cannot |error:|exception|caused by)' | tail -n 50 || true
+            fi
             exit 1
           fi
 
