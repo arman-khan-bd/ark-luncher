@@ -62,11 +62,11 @@ jobs:
           fi
 
       - name: Run unit tests and build APKs
-        run: gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
+        run: gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain --stacktrace
 
       - name: Build release App Bundle (AAB) when signed
         if: ${{ env.HAS_KEYSTORE == 'true' }}
-        run: gradle bundleRelease --no-daemon
+        run: gradle bundleRelease --no-daemon --console=plain --stacktrace
 
       - name: Collect build artifacts
         run: |
