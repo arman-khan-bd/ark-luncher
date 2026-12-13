@@ -81,6 +81,7 @@ import kotlin.math.roundToInt
 @Composable
 fun AdvancedSettingsScreen(
     onBack: () -> Unit,
+    onOpenShadeSetup: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -408,6 +409,18 @@ fun AdvancedSettingsScreen(
                                 active = prefs.notificationPanelShowSliders,
                                 onClick = { viewModel.setNotificationPanelShowSliders(!prefs.notificationPanelShowSliders) },
                             )
+                            AkCommandRow(
+                                command = "Global status-bar overlay trigger (All Apps)",
+                                metaTag = if (prefs.globalShadeOverlayEnabled) "ON" else "OFF",
+                                active = prefs.globalShadeOverlayEnabled,
+                                onClick = { viewModel.setGlobalShadeOverlayEnabled(!prefs.globalShadeOverlayEnabled) },
+                            )
+                            AkCommandRow(
+                                command = "Global Pull-Down Shade Setup & Permissions",
+                                metaTag = if (uiState.permissions.accessibilityPower) "ACTIVE" else "SETUP",
+                                active = uiState.permissions.accessibilityPower,
+                                onClick = onOpenShadeSetup,
+                            )
                         }
                     }
                 }
@@ -489,10 +502,10 @@ fun AdvancedSettingsScreen(
                                 onClick = viewModel::openNotificationListenerSettings,
                             )
                             AkCommandRow(
-                                command = "Accessibility (Power & Double-Tap Lock)",
-                                metaTag = if (p.accessibilityPower) "ENABLED" else "SETTINGS",
+                                command = "Accessibility Overlay (Global Shade, Power & Lock)",
+                                metaTag = if (p.accessibilityPower) "ENABLED" else "SETUP",
                                 active = p.accessibilityPower,
-                                onClick = viewModel::openAccessibilitySettings,
+                                onClick = onOpenShadeSetup,
                             )
                             AkCommandRow(
                                 command = "App Usage Access (App Usage Gauge)",

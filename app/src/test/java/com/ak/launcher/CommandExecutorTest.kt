@@ -77,6 +77,7 @@ class CommandExecutorTest {
         override fun openContacts() { events += "openContacts" }
         override fun openSettings() { events += "openSettings" }
         override fun openKeyboardSetup() { events += "openKeyboardSetup" }
+        override fun openShadeSetup() { events += "openShadeSetup" }
         override fun requestDefaultHomeRole() { events += "requestDefaultHomeRole" }
         override fun isLockScreenSupported(): Boolean = lockSupported
         override fun lockScreen(): Boolean {
@@ -172,6 +173,9 @@ class CommandExecutorTest {
             "contacts" to CommandExecutionKind.OPENED_CONTACTS,
             "settings" to CommandExecutionKind.OPENED_SETTINGS,
             "keyboard" to CommandExecutionKind.OPENED_KEYBOARD_SETUP,
+            "shade setup" to CommandExecutionKind.OPENED_SHADE_SETUP,
+            "shade" to CommandExecutionKind.OPENED_SHADE_SETUP,
+            "overlay" to CommandExecutionKind.OPENED_SHADE_SETUP,
             "set home" to CommandExecutionKind.REQUESTED_DEFAULT_HOME,
             "default home" to CommandExecutionKind.REQUESTED_DEFAULT_HOME,
             "lock" to CommandExecutionKind.LOCKED_SCREEN,

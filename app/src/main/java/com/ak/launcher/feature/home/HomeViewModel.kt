@@ -17,6 +17,7 @@ import com.ak.launcher.core.datastore.LauncherPreferences
 import com.ak.launcher.core.datastore.PreferencesManager
 import com.ak.launcher.core.model.GestureAction
 import com.ak.launcher.core.model.LauncherThemeMode
+import com.ak.launcher.core.system.AkAccessibilityService
 import com.ak.launcher.core.system.AppLayoutRepository
 import com.ak.launcher.core.system.CallResult
 import com.ak.launcher.core.system.DeviceActionController
@@ -67,6 +68,7 @@ sealed interface HomeNavigationEvent {
     data object OpenContacts : HomeNavigationEvent
     data object OpenSettings : HomeNavigationEvent
     data object OpenKeyboardSetup : HomeNavigationEvent
+    data object OpenShadeSetup : HomeNavigationEvent
     data object RequestDefaultHomeRole : HomeNavigationEvent
     data object RequestLocationPermission : HomeNavigationEvent
     data object RequestContactsPermission : HomeNavigationEvent
@@ -99,6 +101,7 @@ class HomeViewModel @Inject constructor(
     private val appLockArmed = MutableStateFlow(false)
     private val accessibilityPromptMessage = MutableStateFlow<String?>(null)
     private val showSystemLogPanel = MutableStateFlow(false)
+    private val globalShadeConnected = MutableStateFlow(AkAccessibilityService.isGlobalOverlayReady())
     private val manualControlsOverride = MutableStateFlow<SystemControlsSnapshot?>(null)
     private val notificationFilterTab = MutableStateFlow(NotificationFilterTab.ALL)
     private val panelMediaState = MutableStateFlow(mediaControlRepository.readState())
@@ -186,6 +189,10 @@ class HomeViewModel @Inject constructor(
 
         override fun openKeyboardSetup() {
             _navigationEvents.trySend(HomeNavigationEvent.OpenKeyboardSetup)
+        }
+
+        override fun openShadeSetup() {
+            _navigationEvents.trySend(HomeNavigationEvent.OpenShadeSetup)
         }
 
         override fun requestDefaultHomeRole() {
@@ -359,6 +366,7 @@ class HomeViewModel @Inject constructor(
 
     private data class PanelBundle(
         val showPanel: Boolean,
+        val globalShadeConnected: Boolean,
         val listenerEnabled: Boolean,
         val groups: List<AppNotificationGroup>,
         val filterTab: NotificationFilterTab,
@@ -412,8 +420,9 @@ class HomeViewModel @Inject constructor(
         systemPanelController.snapshotChangesFlow,
         manualControlsOverride,
         panelMediaState,
-    ) { showPanel, sysSnap, manual, media ->
-        Five(showPanel, manual ?: sysSnap, media, Unit, Unit)
+        globalShadeConnected,
+    ) { showPanel, sysSnap, manual, media, shadeConnected ->
+        Five(showPanel, manual ?: sysSnap, media, shadeConnected, Unit)
     }
 
     private val panelNotificationsBundleFlow = combine(
@@ -433,6 +442,7 @@ class HomeViewModel @Inject constructor(
     ) { ctrl, notif ->
         PanelBundle(
             showPanel = ctrl.first,
+            globalShadeConnected = ctrl.fourth,
             listenerEnabled = notif.first,
             groups = notif.second,
             filterTab = notif.third,
@@ -503,6 +513,7 @@ class HomeViewModel @Inject constructor(
             showAccessibilityPrompt = sys.accessPromptMsg != null,
             accessibilityPromptMessage = sys.accessPromptMsg.orEmpty(),
             showSystemLogPanel = panel.showPanel,
+            globalShadeConnected = panel.globalShadeConnected && prefs.globalShadeOverlayEnabled,
             notificationAccessEnabled = panel.listenerEnabled,
             notificationGroups = panel.groups,
             notificationFilterTab = panel.filterTab,
@@ -549,6 +560,7 @@ class HomeViewModel @Inject constructor(
 
     fun refreshDefaultHomeAndApps() {
         isDefaultHome.value = actionController.isDefaultHomeLauncher()
+        globalShadeConnected.value = AkAccessibilityService.isGlobalOverlayReady()
         notificationRepository.refreshAccessStatus()
         manualControlsOverride.value = systemPanelController.readSnapshot()
         panelMediaState.value = mediaControlRepository.readState()
@@ -654,10 +666,30 @@ class HomeViewModel @Inject constructor(
 
     fun openSystemLogPanel() {
         if (!uiState.value.notificationPanelEnabled) return
+        val connected = AkAccessibilityService.isGlobalOverlayReady()
+        globalShadeConnected.value = connected
         notificationRepository.refreshAccessStatus()
         manualControlsOverride.value = systemPanelController.readSnapshot()
         panelMediaState.value = mediaControlRepository.readState()
-        showSystemLogPanel.value = true
+        viewModelScope.launch {
+            val prefs = preferencesManager.preferencesFlow.first()
+            if (connected && prefs.globalShadeOverlayEnabled && AkAccessibilityService.openGlobalPanel()) {
+                return@launch
+            }
+            showSystemLogPanel.value = true
+        }
+    }
+
+    fun openShadeSetup() {
+        showSystemLogPanel.value = false
+        _navigationEvents.trySend(HomeNavigationEvent.OpenShadeSetup)
+    }
+
+    fun openPanelSystemNotificationShade() {
+        showSystemLogPanel.value = false
+        if (!AkAccessibilityService.openSystemNotifications()) {
+            _navigationEvents.trySend(HomeNavigationEvent.OpenShadeSetup)
+        }
     }
 
     fun triggerGesture(action: GestureAction) {

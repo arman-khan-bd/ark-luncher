@@ -62,6 +62,8 @@ class PreferencesManager @Inject constructor(
         val FOCUS_BLOCKED_PKGS = stringSetPreferencesKey("focus_blocked_packages")
         val NOTIF_PANEL_ENABLED = booleanPreferencesKey("notif_panel_enabled")
         val NOTIF_PANEL_SLIDERS = booleanPreferencesKey("notif_panel_sliders")
+        val GLOBAL_SHADE_OVERLAY = booleanPreferencesKey("global_shade_overlay_enabled")
+        val SHADE_TRIGGER_HEIGHT_DP = intPreferencesKey("shade_trigger_height_dp")
         val WEATHER_LAT = doublePreferencesKey("weather_lat")
         val WEATHER_LON = doublePreferencesKey("weather_lon")
         val WEATHER_CITY = stringPreferencesKey("weather_city")
@@ -106,6 +108,8 @@ class PreferencesManager @Inject constructor(
                 focusBlockedPackages = prefs[Keys.FOCUS_BLOCKED_PKGS] ?: emptySet(),
                 notificationPanelEnabled = prefs[Keys.NOTIF_PANEL_ENABLED] ?: true,
                 notificationPanelShowSliders = prefs[Keys.NOTIF_PANEL_SLIDERS] ?: true,
+                globalShadeOverlayEnabled = prefs[Keys.GLOBAL_SHADE_OVERLAY] ?: true,
+                shadeTriggerHeightDp = (prefs[Keys.SHADE_TRIGGER_HEIGHT_DP] ?: 28).coerceIn(18, 48),
                 weatherLat = prefs[Keys.WEATHER_LAT],
                 weatherLon = prefs[Keys.WEATHER_LON],
                 weatherCityLabel = prefs[Keys.WEATHER_CITY],
@@ -138,6 +142,8 @@ class PreferencesManager @Inject constructor(
     suspend fun setDoubleTapAction(action: GestureAction) = update(Keys.DOUBLE_TAP_ACTION, action.name)
     suspend fun setNotificationPanelEnabled(enabled: Boolean) = update(Keys.NOTIF_PANEL_ENABLED, enabled)
     suspend fun setNotificationPanelShowSliders(show: Boolean) = update(Keys.NOTIF_PANEL_SLIDERS, show)
+    suspend fun setGlobalShadeOverlayEnabled(enabled: Boolean) = update(Keys.GLOBAL_SHADE_OVERLAY, enabled)
+    suspend fun setShadeTriggerHeightDp(dp: Int) = update(Keys.SHADE_TRIGGER_HEIGHT_DP, dp.coerceIn(18, 48))
 
     suspend fun setSelectedIconPack(packageName: String?) {
         dataStore.edit {
@@ -208,6 +214,8 @@ class PreferencesManager @Inject constructor(
             it[Keys.FOCUS_BLOCKED_PKGS] = prefs.focusBlockedPackages
             it[Keys.NOTIF_PANEL_ENABLED] = prefs.notificationPanelEnabled
             it[Keys.NOTIF_PANEL_SLIDERS] = prefs.notificationPanelShowSliders
+            it[Keys.GLOBAL_SHADE_OVERLAY] = prefs.globalShadeOverlayEnabled
+            it[Keys.SHADE_TRIGGER_HEIGHT_DP] = prefs.shadeTriggerHeightDp
             if (prefs.weatherLat != null && prefs.weatherLon != null) {
                 it[Keys.WEATHER_LAT] = prefs.weatherLat
                 it[Keys.WEATHER_LON] = prefs.weatherLon

@@ -3,6 +3,6 @@
     <string name="app_name">ak luncher</string>
     <string name="notification_listener_label">ak luncher Telemetry Feed</string>
     <string name="ime_service_label">ak luncher Console Keyboard</string>
-    <string name="accessibility_service_label">ak luncher Power Menu Trigger</string>
-    <string name="accessibility_service_description">Optional service used only when you run the power command to open Android\'s power menu.</string>
+    <string name="accessibility_service_label">ak luncher Status Bar &amp; Panel Overlay</string>
+    <string name="accessibility_service_description">Optional overlay service placing a thin status-bar trigger to pull down your custom System Log panel in any app, plus Power and Lock commands. Does not read screen content or act as a disability tool.</string>
 </resources>

@@ -6,6 +6,7 @@ sealed class AkRoute(val route: String) {
     data object Widgets : AkRoute("widgets")
     data object Contacts : AkRoute("contacts")
     data object Settings : AkRoute("settings")
+    data object ShadeSetup : AkRoute("shade_setup")
     data object DesignPreview : AkRoute("design_preview")
     data object KeyboardSetup : AkRoute("keyboard_setup")
 }

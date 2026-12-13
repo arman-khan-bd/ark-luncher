@@ -18,6 +18,7 @@ import com.ak.launcher.feature.appmenu.AppMenuScreen
 import com.ak.launcher.feature.contacts.ContactsScreen
 import com.ak.launcher.feature.home.HomeScreen
 import com.ak.launcher.feature.keyboard.setup.KeyboardSetupScreen
+import com.ak.launcher.feature.notifications.setup.SystemShadeSetupScreen
 import com.ak.launcher.feature.settings.AdvancedSettingsScreen
 import com.ak.launcher.feature.widgets.WidgetsScreen
 
@@ -54,6 +55,7 @@ fun AkNavHost(
                     onOpenSettings = { navController.navigate(AkRoute.Settings.route) },
                     onOpenDesignPreview = { navController.navigate(AkRoute.DesignPreview.route) },
                     onOpenKeyboardSetup = { navController.navigate(AkRoute.KeyboardSetup.route) },
+                    onOpenShadeSetup = { navController.navigate(AkRoute.ShadeSetup.route) },
                 )
             }
             composable(
@@ -72,7 +74,13 @@ fun AkNavHost(
                 ContactsScreen(onBack = { navController.popBackStack() })
             }
             composable(AkRoute.Settings.route) {
-                AdvancedSettingsScreen(onBack = { navController.popBackStack() })
+                AdvancedSettingsScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenShadeSetup = { navController.navigate(AkRoute.ShadeSetup.route) },
+                )
+            }
+            composable(AkRoute.ShadeSetup.route) {
+                SystemShadeSetupScreen(onBack = { navController.popBackStack() })
             }
             composable(AkRoute.DesignPreview.route) {
                 DesignSystemPreviewScreen(onBack = { navController.popBackStack() })

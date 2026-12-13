@@ -41,6 +41,8 @@ data class LauncherPreferences(
     val focusBlockedPackages: Set<String> = emptySet(),
     val notificationPanelEnabled: Boolean = true,
     val notificationPanelShowSliders: Boolean = true,
+    val globalShadeOverlayEnabled: Boolean = true,
+    val shadeTriggerHeightDp: Int = 28,
     val weatherLat: Double? = null,
     val weatherLon: Double? = null,
     val weatherCityLabel: String? = null,

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -119,7 +120,12 @@ fun NotificationPanelSheet(
     controlsSnapshot: SystemControlsSnapshot,
     mediaState: MediaControlState,
     showSliders: Boolean = true,
+    globalOverlayConnected: Boolean = false,
     onClose: () -> Unit,
+    onDragShadeVertical: ((Float) -> Unit)? = null,
+    onReleaseShadeVertical: (() -> Unit)? = null,
+    onOpenShadeSetup: () -> Unit = {},
+    onOpenSystemPanel: () -> Unit = {},
     onToggleTorch: () -> Unit,
     onToggleDnd: () -> Unit,
     onToggleRotation: () -> Unit,
@@ -164,11 +170,17 @@ fun NotificationPanelSheet(
     var qsExpanded by remember { mutableStateOf(false) }
     var audioMixerExpanded by remember { mutableStateOf(false) }
 
+    val insetModifier = if (globalOverlayConnected) {
+        Modifier.statusBarsPadding()
+    } else {
+        Modifier.systemBarsPadding()
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(AkColors.Background.copy(alpha = 0.95f))
-            .systemBarsPadding()
+            .background(AkColors.Background.copy(alpha = 0.96f))
+            .then(insetModifier)
             .imePadding()
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -204,6 +216,7 @@ fun NotificationPanelSheet(
                 modifier = Modifier.weight(1f),
             )
             Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -214,15 +227,26 @@ fun NotificationPanelSheet(
                     onClick = { qsExpanded = !qsExpanded },
                 )
                 SmallHudBadge(
+                    label = "SYS PANEL",
+                    active = false,
+                    icon = Icons.Outlined.Notifications,
+                    onClick = onOpenSystemPanel,
+                )
+                SmallHudBadge(
                     label = "OS QS",
                     active = false,
                     icon = Icons.Outlined.Tune,
                     onClick = onOpenSystemQsShade,
                 )
                 SmallHudBadge(
+                    label = if (globalOverlayConnected) "OVERLAY ON" else "EVERY APP",
+                    active = globalOverlayConnected,
+                    icon = Icons.Outlined.Settings,
+                    onClick = onOpenShadeSetup,
+                )
+                SmallHudBadge(
                     label = "SYS",
                     active = false,
-                    icon = Icons.Outlined.Settings,
                     onClick = onOpenSystemSettings,
                 )
             }
@@ -473,27 +497,34 @@ fun NotificationPanelSheet(
             }
         }
 
-        // Swipe-up handle to close System log
+        // Swipe-up handle to close System log smoothly following finger
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .pointerInput(Unit) {
+                .pointerInput(onDragShadeVertical, onReleaseShadeVertical) {
                     var dragY = 0f
                     detectVerticalDragGestures(
                         onDragStart = { dragY = 0f },
-                        onVerticalDrag = { _, dragAmount ->
-                            dragY += dragAmount
-                            if (dragY < -55f) onClose()
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            if (onDragShadeVertical != null) {
+                                onDragShadeVertical(dragAmount)
+                            } else {
+                                dragY += dragAmount
+                                if (dragY < -55f) onClose()
+                            }
                         },
+                        onDragEnd = { onReleaseShadeVertical?.invoke() },
+                        onDragCancel = { onReleaseShadeVertical?.invoke() },
                     )
                 }
                 .clickable(onClick = onClose)
-                .padding(vertical = 6.dp),
+                .padding(vertical = 8.dp),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
-                    .width(48.dp)
+                    .width(56.dp)
                     .height(3.dp)
                     .background(AkColors.Line),
             )

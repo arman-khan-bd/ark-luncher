@@ -24,6 +24,7 @@ enum class CommandExecutionKind {
     OPENED_CONTACTS,
     OPENED_SETTINGS,
     OPENED_KEYBOARD_SETUP,
+    OPENED_SHADE_SETUP,
     REQUESTED_DEFAULT_HOME,
     LOCKED_SCREEN,
     LOCK_SCREEN_UNSUPPORTED,
@@ -63,6 +64,7 @@ interface CommandHostAdapter {
     fun openContacts()
     fun openSettings()
     fun openKeyboardSetup()
+    fun openShadeSetup()
     fun requestDefaultHomeRole()
     fun isLockScreenSupported(): Boolean
     fun lockScreen(): Boolean
@@ -117,6 +119,7 @@ class CommandExecutor @Inject constructor() {
         "power",
         "contacts",
         "keyboard",
+        "shade setup",
         "theme grid",
         "theme console",
         "set home",
@@ -331,6 +334,12 @@ class CommandExecutor @Inject constructor() {
                 val msg = "OPENED KEYBOARD SETUP"
                 host.appendLog(msg)
                 CommandExecutionResult(clean, CommandExecutionKind.OPENED_KEYBOARD_SETUP, msg)
+            }
+            lower == "shade setup" || lower == "shade" || lower == "overlay" -> {
+                host.openShadeSetup()
+                val msg = "OPENED GLOBAL SHADE SETUP"
+                host.appendLog(msg)
+                CommandExecutionResult(clean, CommandExecutionKind.OPENED_SHADE_SETUP, msg)
             }
             lower == "set home" || lower == "default home" -> {
                 host.requestDefaultHomeRole()

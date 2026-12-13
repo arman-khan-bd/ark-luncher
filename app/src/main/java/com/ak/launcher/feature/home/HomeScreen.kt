@@ -94,6 +94,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenDesignPreview: () -> Unit,
     onOpenKeyboardSetup: () -> Unit,
+    onOpenShadeSetup: () -> Unit = {},
     viewModel: HomeViewModel = hiltViewModel(),
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -161,6 +162,7 @@ fun HomeScreen(
                 HomeNavigationEvent.OpenContacts -> onOpenContacts()
                 HomeNavigationEvent.OpenSettings -> onOpenSettings()
                 HomeNavigationEvent.OpenKeyboardSetup -> onOpenKeyboardSetup()
+                HomeNavigationEvent.OpenShadeSetup -> onOpenShadeSetup()
                 HomeNavigationEvent.RequestDefaultHomeRole -> {
                     val intent = viewModel.createRequestHomeRoleIntent()
                     if (intent != null) runCatching { roleLauncher.launch(intent) }
@@ -636,7 +638,10 @@ fun HomeScreen(
                 controlsSnapshot = uiState.systemControls,
                 mediaState = uiState.panelMediaState,
                 showSliders = uiState.notificationPanelShowSliders,
+                globalOverlayConnected = uiState.globalShadeConnected,
                 onClose = viewModel::closeSystemLogPanel,
+                onOpenShadeSetup = viewModel::openShadeSetup,
+                onOpenSystemPanel = viewModel::openPanelSystemNotificationShade,
                 onToggleTorch = viewModel::togglePanelTorch,
                 onToggleDnd = viewModel::togglePanelDnd,
                 onToggleRotation = viewModel::togglePanelRotation,

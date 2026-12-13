@@ -3,17 +3,28 @@ package com.ak.launcher.core.system
 import android.accessibilityservice.AccessibilityService
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
+import com.ak.launcher.feature.notifications.overlay.GlobalShadeOverlayHost
 import java.lang.ref.WeakReference
 
 /**
- * Minimal optional accessibility service used solely to open Android's system power dialog
- * when the user runs the "power" command. No screen content or events are read or stored.
+ * Minimal optional accessibility service used for:
+ * 1) Placing a thin overlay trigger over the status bar via TYPE_ACCESSIBILITY_OVERLAY
+ *    to pull down the custom System Log panel in any app, and
+ * 2) Triggering optional global actions (System Notifications, Quick Settings, Power Dialog, Lock Screen).
+ *
+ * Strictly does NOT read screen content (canRetrieveWindowContent = false) and does NOT declare
+ * itself as an accessibility tool.
  */
 class AkAccessibilityService : AccessibilityService() {
+
+    private var shadeOverlayHost: GlobalShadeOverlayHost? = null
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instanceRef = WeakReference(this)
+        if (shadeOverlayHost == null) {
+            shadeOverlayHost = GlobalShadeOverlayHost(this).also { it.start() }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -21,6 +32,8 @@ class AkAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        shadeOverlayHost?.destroy()
+        shadeOverlayHost = null
         if (instanceRef.get() === this) {
             instanceRef.clear()
         }
@@ -33,14 +46,27 @@ class AkAccessibilityService : AccessibilityService() {
 
         fun isConnected(): Boolean = instanceRef.get() != null
 
-        fun openPowerMenu(): Boolean {
+        fun isGlobalOverlaySupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
+
+        fun isGlobalOverlayReady(): Boolean = isConnected() && isGlobalOverlaySupported()
+
+        fun openGlobalPanel(): Boolean {
+            return instanceRef.get()?.shadeOverlayHost?.openProgrammatically() == true
+        }
+
+        fun openSystemNotifications(): Boolean {
             val service = instanceRef.get() ?: return false
-            return service.performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
+            return service.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
         }
 
         fun openSystemQuickSettings(): Boolean {
             val service = instanceRef.get() ?: return false
             return service.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        }
+
+        fun openPowerMenu(): Boolean {
+            val service = instanceRef.get() ?: return false
+            return service.performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
         }
 
         fun isLockScreenSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P

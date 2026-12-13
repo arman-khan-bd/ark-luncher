@@ -251,6 +251,8 @@ class BackupRestoreManager @Inject constructor(
         put("swipeUpAction", p.swipeUpAction.name)
         put("notificationPanelEnabled", p.notificationPanelEnabled)
         put("notificationPanelShowSliders", p.notificationPanelShowSliders)
+        put("globalShadeOverlayEnabled", p.globalShadeOverlayEnabled)
+        put("shadeTriggerHeightDp", p.shadeTriggerHeightDp)
     }
 
     private fun decodePreferences(o: JSONObject): LauncherPreferences = LauncherPreferences(
@@ -276,6 +278,8 @@ class BackupRestoreManager @Inject constructor(
         swipeUpAction = enumOr(o.optString("swipeUpAction"), GestureAction.APP_MENU),
         notificationPanelEnabled = o.optBoolean("notificationPanelEnabled", true),
         notificationPanelShowSliders = o.optBoolean("notificationPanelShowSliders", true),
+        globalShadeOverlayEnabled = o.optBoolean("globalShadeOverlayEnabled", true),
+        shadeTriggerHeightDp = o.optInt("shadeTriggerHeightDp", 28).coerceIn(18, 48),
     )
 
     private fun encodeTile(t: HomeTileEntity) = JSONObject().apply {

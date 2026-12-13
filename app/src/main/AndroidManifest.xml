@@ -109,7 +109,7 @@
             </intent-filter>
         </service>
 
-        <!-- Optional accessibility service used solely for opening the system Power Menu -->
+        <!-- Optional overlay service: status-bar pull-down shade + Power/Lock/System Panel actions (never reads screen content) -->
         <service
             android:name=".core.system.AkAccessibilityService"
             android:exported="false"

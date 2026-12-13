@@ -1,0 +1,818 @@
+package com.ak.launcher.feature.notifications.overlay
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.content.Context
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.annotation.RequiresApi
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ak.launcher.MainActivity
+import com.ak.launcher.core.datastore.LauncherPreferences
+import com.ak.launcher.core.datastore.PreferencesManager
+import com.ak.launcher.core.system.AkAccessibilityService
+import com.ak.launcher.core.system.DeviceActionController
+import com.ak.launcher.core.system.DeviceTelemetry
+import com.ak.launcher.core.system.DeviceTelemetryRepository
+import com.ak.launcher.core.designsystem.AkLauncherTheme
+import com.ak.launcher.feature.notifications.NotificationEntryModel
+import com.ak.launcher.feature.notifications.NotificationFilterTab
+import com.ak.launcher.feature.notifications.NotificationPanelSheet
+import com.ak.launcher.feature.notifications.NotificationRepository
+import com.ak.launcher.feature.notifications.NotificationShadeLogic
+import com.ak.launcher.feature.notifications.SystemControlsSnapshot
+import com.ak.launcher.feature.notifications.SystemPanelController
+import com.ak.launcher.feature.widgets.data.MediaControlRepository
+import com.ak.launcher.feature.widgets.data.MediaControlState
+import com.ak.launcher.navigation.AkRoute
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface ShadeOverlayEntryPoint {
+    fun preferencesManager(): PreferencesManager
+    fun notificationRepository(): NotificationRepository
+    fun systemPanelController(): SystemPanelController
+    fun actionController(): DeviceActionController
+    fun telemetryRepository(): DeviceTelemetryRepository
+    fun mediaControlRepository(): MediaControlRepository
+}
+
+/**
+ * Manages the AccessibilityService status-bar trigger and draggable full System Log overlay.
+ * Only renders using TYPE_ACCESSIBILITY_OVERLAY (API 22+), never reads screen content,
+ * and tears down all overlay Compose state when dismissed.
+ */
+class GlobalShadeOverlayHost(
+    private val serviceContext: Context,
+) {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val windowManager = serviceContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+
+    private val entryPoint = EntryPointAccessors.fromApplication(
+        serviceContext.applicationContext,
+        ShadeOverlayEntryPoint::class.java,
+    )
+    private val preferencesManager = entryPoint.preferencesManager()
+    private val notificationRepository = entryPoint.notificationRepository()
+    private val systemPanelController = entryPoint.systemPanelController()
+    private val actionController = entryPoint.actionController()
+    private val telemetryRepository = entryPoint.telemetryRepository()
+    private val mediaControlRepository = entryPoint.mediaControlRepository()
+
+    private val currentPrefs = MutableStateFlow(preferencesManager.defaultSnapshot())
+    private val currentTelemetry = MutableStateFlow(DeviceTelemetry())
+    private val currentControls = MutableStateFlow(SystemControlsSnapshot())
+    private val currentMedia = MutableStateFlow(MediaControlState())
+    private val currentFilterTab = MutableStateFlow(NotificationFilterTab.ALL)
+
+    private var triggerView: FrameLayout? = null
+    private var panelRoot: ShadeRootFrameLayout? = null
+    private var scrimView: View? = null
+    private var sheetWrapper: FrameLayout? = null
+    private var panelLayoutParams: WindowManager.LayoutParams? = null
+    private var overlayLifecycleOwner: OverlayLifecycleOwner? = null
+    private var panelCollectorsJob: Job? = null
+    private var activeAnimator: Animator? = null
+    private var panelHeightPx: Float = 1f
+    private var isDismissing = false
+
+    fun start() {
+        if (!isSupportedOnDevice()) return
+        hostScope.launch {
+            preferencesManager.preferencesFlow.collectLatest { prefs ->
+                val prevHeight = currentPrefs.value.shadeTriggerHeightDp
+                val prevEnabled = currentPrefs.value.globalShadeOverlayEnabled
+                val prevPanelEnabled = currentPrefs.value.notificationPanelEnabled
+                currentPrefs.value = prefs
+
+                val shouldAttachTrigger = prefs.globalShadeOverlayEnabled && prefs.notificationPanelEnabled
+                when {
+                    shouldAttachTrigger && triggerView == null -> attachTriggerStrip(prefs.shadeTriggerHeightDp)
+                    !shouldAttachTrigger && triggerView != null -> removeTriggerStrip()
+                    shouldAttachTrigger && (prevHeight != prefs.shadeTriggerHeightDp ||
+                        !prevEnabled || !prevPanelEnabled) -> updateTriggerHeight(prefs.shadeTriggerHeightDp)
+                }
+            }
+        }
+    }
+
+    fun isSupportedOnDevice(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
+
+    fun isOverlayShowing(): Boolean = panelRoot != null
+
+    fun openProgrammatically(): Boolean {
+        if (!isSupportedOnDevice()) return false
+        mainHandler.post {
+            if (panelRoot != null) return@post
+            showPanelWindow(initialTranslationFraction = -1f)
+            animateSheetTo(targetTranslationY = 0f, dismissOnEnd = false, interactiveWhenOpen = true)
+        }
+        return true
+    }
+
+    fun destroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        activeAnimator?.cancel()
+        detachPanelImmediately()
+        removeTriggerStrip()
+        hostScope.cancel()
+    }
+
+    private fun attachTriggerStrip(triggerHeightDp: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return
+        val wm = windowManager ?: return
+        if (triggerView != null) return
+
+        val heightPx = resolveTriggerHeightPx(triggerHeightDp)
+        val params = Api22OverlayParams.createTriggerParams(heightPx)
+        val touchSlop = ViewConfiguration.get(serviceContext).scaledTouchSlop.toFloat()
+
+        val trigger = object : FrameLayout(serviceContext) {
+            private var downX = 0f
+            private var downY = 0f
+            private var dragging = false
+            private var velocityTracker: VelocityTracker? = null
+
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.rawX
+                        downY = event.rawY
+                        dragging = false
+                        velocityTracker?.recycle()
+                        velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
+                        return true
+                    }
+
+                    MotionEvent.ACTION_MOVE -> {
+                        velocityTracker?.addMovement(event)
+                        val dy = event.rawY - downY
+                        val dx = event.rawX - downX
+                        if (!dragging && GlobalShadeDragMath.shouldBeginPullDown(dx, dy, touchSlop)) {
+                            dragging = true
+                            showPanelWindow(initialTranslationFraction = -1f)
+                            applyPanelTranslation(
+                                GlobalShadeDragMath.computePullDownTranslationY(event.rawY, panelHeightPx),
+                            )
+                        } else if (dragging) {
+                            applyPanelTranslation(
+                                GlobalShadeDragMath.computePullDownTranslationY(event.rawY, panelHeightPx),
+                            )
+                        }
+                        return true
+                    }
+
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        velocityTracker?.addMovement(event)
+                        velocityTracker?.computeCurrentVelocity(1000)
+                        val velY = velocityTracker?.yVelocity ?: 0f
+                        velocityTracker?.recycle()
+                        velocityTracker = null
+
+                        if (dragging) {
+                            val dy = event.rawY - downY
+                            val snapOpen = GlobalShadeDragMath.shouldSnapOpenAfterPullDown(
+                                dragDistanceY = dy,
+                                panelHeightPx = panelHeightPx,
+                                velocityYPxPerSec = velY,
+                            )
+                            if (snapOpen) {
+                                animateSheetTo(
+                                    targetTranslationY = 0f,
+                                    dismissOnEnd = false,
+                                    interactiveWhenOpen = true,
+                                )
+                            } else {
+                                animateSheetTo(
+                                    targetTranslationY = -panelHeightPx,
+                                    dismissOnEnd = true,
+                                    interactiveWhenOpen = false,
+                                )
+                            }
+                        }
+                        dragging = false
+                        return true
+                    }
+                }
+                return super.onTouchEvent(event)
+            }
+        }
+
+        trigger.contentDescription = "ak luncher status bar pull-down trigger"
+        runCatching {
+            wm.addView(trigger, params)
+            triggerView = trigger
+        }
+    }
+
+    private fun updateTriggerHeight(triggerHeightDp: Int) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return
+        val wm = windowManager ?: return
+        val trigger = triggerView ?: return
+        val lp = (trigger.layoutParams as? WindowManager.LayoutParams) ?: return
+        lp.height = resolveTriggerHeightPx(triggerHeightDp)
+        runCatching { wm.updateViewLayout(trigger, lp) }
+    }
+
+    private fun removeTriggerStrip() {
+        val wm = windowManager ?: return
+        val view = triggerView ?: return
+        triggerView = null
+        runCatching { wm.removeViewImmediate(view) }
+    }
+
+    private fun resolveTriggerHeightPx(triggerHeightDp: Int): Int {
+        val density = serviceContext.resources.displayMetrics.density
+        val requestedPx = (triggerHeightDp * density).roundToInt()
+        val resId = serviceContext.resources.getIdentifier("status_bar_height", "dimen", "android")
+        val statusBarPx = if (resId > 0) serviceContext.resources.getDimensionPixelSize(resId) else 0
+        return maxOf(requestedPx, statusBarPx, (24f * density).roundToInt())
+    }
+
+    private fun resolveScreenHeightPx(): Int {
+        val wm = windowManager
+        if (wm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Api30WindowMetrics.heightPx(wm)
+        }
+        return serviceContext.resources.displayMetrics.heightPixels
+    }
+
+    private fun showPanelWindow(initialTranslationFraction: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return
+        val wm = windowManager ?: return
+        if (panelRoot != null) return
+        isDismissing = false
+
+        val screenHeight = resolveScreenHeightPx()
+        val sheetHeight = GlobalShadeDragMath.computeSheetHeightPx(screenHeight)
+        panelHeightPx = sheetHeight.toFloat()
+
+        notificationRepository.refreshAccessStatus()
+        currentControls.value = systemPanelController.readSnapshot()
+        currentMedia.value = mediaControlRepository.readState()
+
+        val owner = OverlayLifecycleOwner()
+        overlayLifecycleOwner = owner
+
+        val root = ShadeRootFrameLayout(
+            context = serviceContext,
+            onBackPressed = ::dismissAnimated,
+        )
+        owner.attachTo(root)
+
+        val scrim = View(serviceContext).apply {
+            setBackgroundColor(android.graphics.Color.argb(185, 11, 12, 14))
+            alpha = 0f
+            setOnClickListener { dismissAnimated() }
+            setOnTouchListener(
+                object : View.OnTouchListener {
+                    private var downY = 0f
+                    private var draggingUp = false
+                    private val slop = ViewConfiguration.get(serviceContext).scaledTouchSlop.toFloat()
+
+                    override fun onTouch(v: View, event: MotionEvent): Boolean {
+                        when (event.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                downY = event.rawY
+                                draggingUp = false
+                                return true
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                val dy = event.rawY - downY
+                                if (dy < -slop) {
+                                    draggingUp = true
+                                    val nextY = GlobalShadeDragMath.computeSwipeUpTranslationY(dy, panelHeightPx)
+                                    applyPanelTranslation(nextY)
+                                }
+                                return true
+                            }
+                            MotionEvent.ACTION_UP -> {
+                                if (draggingUp) {
+                                    val yNow = sheetWrapper?.translationY ?: 0f
+                                    if (GlobalShadeDragMath.shouldDismissAfterSwipeUp(yNow, panelHeightPx)) {
+                                        dismissAnimated()
+                                    } else {
+                                        animateSheetTo(0f, dismissOnEnd = false, interactiveWhenOpen = true)
+                                    }
+                                } else {
+                                    v.performClick()
+                                    dismissAnimated()
+                                }
+                                return true
+                            }
+                            MotionEvent.ACTION_CANCEL -> {
+                                if (draggingUp) {
+                                    animateSheetTo(0f, dismissOnEnd = false, interactiveWhenOpen = true)
+                                }
+                                return true
+                            }
+                        }
+                        return false
+                    }
+                },
+            )
+        }
+
+        val sheetContainer = FrameLayout(serviceContext).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                sheetHeight,
+                Gravity.TOP,
+            )
+            translationY = initialTranslationFraction * panelHeightPx
+        }
+
+        val composeView = ComposeView(serviceContext).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                val prefs by currentPrefs.collectAsStateWithLifecycle(initialValue = LauncherPreferences())
+                val telemetry by currentTelemetry.collectAsStateWithLifecycle()
+                val listenerEnabled by notificationRepository.listenerAccessEnabled.collectAsStateWithLifecycle()
+                val rawGroups by notificationRepository.groups.collectAsStateWithLifecycle()
+                val filterTab by currentFilterTab.collectAsStateWithLifecycle()
+                val mutedPackages by notificationRepository.mutedPackages.collectAsStateWithLifecycle()
+                val torchEnabled by actionController.torchEnabledFlow.collectAsStateWithLifecycle(initialValue = false)
+                val controls by currentControls.collectAsStateWithLifecycle()
+                val mediaState by currentMedia.collectAsStateWithLifecycle()
+
+                val summary = NotificationShadeLogic.summarizeGroups(rawGroups, mutedPackages)
+                val filteredGroups = NotificationShadeLogic.filterGroups(rawGroups, filterTab, mutedPackages)
+
+                AkLauncherTheme(preferences = prefs) {
+                    NotificationPanelSheet(
+                        telemetry = telemetry,
+                        listenerAccessEnabled = listenerEnabled,
+                        groups = filteredGroups,
+                        filterTab = filterTab,
+                        mutedPackages = mutedPackages,
+                        summary = summary,
+                        torchEnabled = torchEnabled,
+                        controlsSnapshot = controls,
+                        mediaState = mediaState,
+                        showSliders = prefs.notificationPanelShowSliders,
+                        globalOverlayConnected = true,
+                        onClose = ::dismissAnimated,
+                        onDragShadeVertical = { deltaY ->
+                            val currentY = sheetWrapper?.translationY ?: 0f
+                            val nextY = GlobalShadeDragMath.computeSwipeUpTranslationY(
+                                deltaYFromOpen = currentY + deltaY,
+                                panelHeightPx = panelHeightPx,
+                            )
+                            applyPanelTranslation(nextY)
+                        },
+                        onReleaseShadeVertical = {
+                            val currentY = sheetWrapper?.translationY ?: 0f
+                            if (GlobalShadeDragMath.shouldDismissAfterSwipeUp(currentY, panelHeightPx)) {
+                                dismissAnimated()
+                            } else {
+                                animateSheetTo(0f, dismissOnEnd = false, interactiveWhenOpen = true)
+                            }
+                        },
+                        onOpenShadeSetup = {
+                            detachPanelImmediately()
+                            launchShadeSetupScreen()
+                        },
+                        onOpenSystemPanel = ::openNativeSystemPanelAfterClosing,
+                        onToggleTorch = { actionController.toggleTorch() },
+                        onToggleDnd = {
+                            val toggled = systemPanelController.toggleDnd()
+                            if (!toggled) {
+                                detachPanelImmediately()
+                            } else {
+                                currentControls.value = systemPanelController.readSnapshot()
+                            }
+                        },
+                        onToggleRotation = {
+                            val changed = systemPanelController.toggleAutoRotate()
+                            if (!changed && !systemPanelController.readSnapshot().canWriteSystemSettings) {
+                                detachPanelImmediately()
+                            } else {
+                                currentControls.value = systemPanelController.readSnapshot()
+                            }
+                        },
+                        onCycleRingerMode = {
+                            systemPanelController.cycleRingerMode()
+                            currentControls.value = systemPanelController.readSnapshot()
+                        },
+                        onToggleAutoBrightness = {
+                            val changed = systemPanelController.toggleAutoBrightness()
+                            if (!changed && !systemPanelController.readSnapshot().canWriteSystemSettings) {
+                                detachPanelImmediately()
+                            } else {
+                                currentControls.value = systemPanelController.readSnapshot()
+                            }
+                        },
+                        onOpenWifi = {
+                            detachPanelImmediately()
+                            actionController.openWifiPanel()
+                        },
+                        onOpenBluetooth = {
+                            detachPanelImmediately()
+                            actionController.openBluetoothPanel()
+                        },
+                        onOpenMobileData = {
+                            detachPanelImmediately()
+                            systemPanelController.openMobileDataSettings()
+                        },
+                        onOpenLocation = {
+                            detachPanelImmediately()
+                            systemPanelController.openLocationSettings()
+                        },
+                        onOpenBatterySaver = {
+                            detachPanelImmediately()
+                            systemPanelController.openBatterySaverSettings()
+                        },
+                        onOpenAirplaneMode = {
+                            detachPanelImmediately()
+                            systemPanelController.openAirplaneSettings()
+                        },
+                        onOpenHotspot = {
+                            detachPanelImmediately()
+                            systemPanelController.openHotspotSettings()
+                        },
+                        onOpenSystemSettings = {
+                            detachPanelImmediately()
+                            systemPanelController.openSystemSettings()
+                        },
+                        onOpenSystemQsShade = {
+                            detachPanelImmediately()
+                            mainHandler.postDelayed({
+                                if (!AkAccessibilityService.openSystemQuickSettings()) {
+                                    systemPanelController.openSystemSettings()
+                                }
+                            }, 90L)
+                        },
+                        onBrightnessChange = { fraction ->
+                            systemPanelController.setSystemBrightness(fraction)
+                            currentControls.value = currentControls.value.copy(
+                                brightnessFraction = fraction.coerceIn(0.02f, 1f),
+                                autoBrightnessEnabled = false,
+                            )
+                        },
+                        onGrantWriteSettings = {
+                            detachPanelImmediately()
+                            systemPanelController.openWriteSettingsPermission()
+                        },
+                        onVolumeChange = { fraction ->
+                            systemPanelController.setMusicVolume(fraction)
+                            currentControls.value = currentControls.value.copy(volumeFraction = fraction.coerceIn(0f, 1f))
+                        },
+                        onRingVolumeChange = { fraction ->
+                            systemPanelController.setRingVolume(fraction)
+                            currentControls.value = currentControls.value.copy(ringVolumeFraction = fraction.coerceIn(0f, 1f))
+                        },
+                        onNotificationVolumeChange = { fraction ->
+                            systemPanelController.setNotificationVolume(fraction)
+                            currentControls.value = currentControls.value.copy(
+                                notificationVolumeFraction = fraction.coerceIn(0f, 1f),
+                            )
+                        },
+                        onAlarmVolumeChange = { fraction ->
+                            systemPanelController.setAlarmVolume(fraction)
+                            currentControls.value = currentControls.value.copy(alarmVolumeFraction = fraction.coerceIn(0f, 1f))
+                        },
+                        onMediaPrev = {
+                            mediaControlRepository.previous()
+                            currentMedia.value = mediaControlRepository.readState()
+                        },
+                        onMediaPlayPause = {
+                            mediaControlRepository.playPause()
+                            currentMedia.value = mediaControlRepository.readState()
+                        },
+                        onMediaNext = {
+                            mediaControlRepository.next()
+                            currentMedia.value = mediaControlRepository.readState()
+                        },
+                        onSelectFilterTab = { tab -> currentFilterTab.value = tab },
+                        onToggleMutePackage = notificationRepository::toggleMutePackage,
+                        onClearMutedPackages = notificationRepository::clearMutedPackages,
+                        onOpenAppNotificationSettings = { pkg ->
+                            detachPanelImmediately()
+                            notificationRepository.openAppNotificationSettings(pkg)
+                        },
+                        onTriggerNotificationAction = notificationRepository::triggerActionButton,
+                        onCopyNotificationText = ::copyNotificationToClipboard,
+                        onOpenListenerSettings = {
+                            detachPanelImmediately()
+                            notificationRepository.openNotificationListenerSettings()
+                        },
+                        onOpenNotification = { entry ->
+                            if (notificationRepository.openNotification(entry)) {
+                                detachPanelImmediately()
+                            }
+                        },
+                        onDismissNotification = notificationRepository::dismissNotification,
+                        onClearAll = notificationRepository::clearAllNotifications,
+                        onInlineReply = notificationRepository::sendInlineReply,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+
+        sheetContainer.addView(
+            composeView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        root.addView(
+            scrim,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        root.addView(sheetContainer)
+
+        val params = Api22OverlayParams.createPanelParams(interactive = false)
+        panelLayoutParams = params
+        scrimView = scrim
+        sheetWrapper = sheetContainer
+        panelRoot = root
+
+        owner.moveToResumed()
+        startPanelLiveCollectors()
+
+        val added = runCatching {
+            wm.addView(root, params)
+            true
+        }.getOrDefault(false)
+
+        if (!added) {
+            detachPanelImmediately()
+        }
+    }
+
+    private fun startPanelLiveCollectors() {
+        panelCollectorsJob?.cancel()
+        panelCollectorsJob = hostScope.launch {
+            launch {
+                telemetryRepository.telemetryFlow.collectLatest { t ->
+                    currentTelemetry.value = t
+                }
+            }
+            launch {
+                systemPanelController.snapshotChangesFlow.collectLatest { snap ->
+                    currentControls.value = snap
+                }
+            }
+        }
+    }
+
+    private fun applyPanelTranslation(translationY: Float) {
+        val wrapper = sheetWrapper ?: return
+        val scrim = scrimView ?: return
+        wrapper.translationY = translationY
+        scrim.alpha = GlobalShadeDragMath.computeScrimAlpha(translationY, panelHeightPx, maxAlpha = 1f)
+    }
+
+    private fun animateSheetTo(
+        targetTranslationY: Float,
+        dismissOnEnd: Boolean,
+        interactiveWhenOpen: Boolean,
+    ) {
+        val wrapper = sheetWrapper ?: return
+        activeAnimator?.cancel()
+        val startY = wrapper.translationY
+        val animator = ValueAnimator.ofFloat(startY, targetTranslationY).apply {
+            duration = if (dismissOnEnd) 170L else 190L
+            interpolator = if (dismissOnEnd) AccelerateInterpolator() else DecelerateInterpolator()
+            addUpdateListener { anim ->
+                applyPanelTranslation(anim.animatedValue as Float)
+            }
+            addListener(
+                object : AnimatorListenerAdapter() {
+                    private var cancelled = false
+
+                    override fun onAnimationCancel(animation: Animator) {
+                        cancelled = true
+                    }
+
+                    override fun onAnimationEnd(animation: Animator) {
+                        if (cancelled) return
+                        if (dismissOnEnd) {
+                            detachPanelImmediately()
+                        } else if (interactiveWhenOpen) {
+                            makePanelInteractive()
+                        }
+                    }
+                },
+            )
+        }
+        activeAnimator = animator
+        animator.start()
+    }
+
+    private fun makePanelInteractive() {
+        val wm = windowManager ?: return
+        val root = panelRoot ?: return
+        val lp = panelLayoutParams ?: return
+        lp.flags = Api22OverlayParams.interactivePanelFlags()
+        lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        runCatching {
+            wm.updateViewLayout(root, lp)
+            root.requestFocus()
+        }
+    }
+
+    private fun dismissAnimated() {
+        if (isDismissing || panelRoot == null) return
+        isDismissing = true
+        animateSheetTo(
+            targetTranslationY = -panelHeightPx,
+            dismissOnEnd = true,
+            interactiveWhenOpen = false,
+        )
+    }
+
+    private fun detachPanelImmediately() {
+        activeAnimator?.cancel()
+        activeAnimator = null
+        panelCollectorsJob?.cancel()
+        panelCollectorsJob = null
+        val root = panelRoot
+        panelRoot = null
+        scrimView = null
+        sheetWrapper = null
+        panelLayoutParams = null
+        isDismissing = false
+        if (root != null) {
+            runCatching { windowManager?.removeViewImmediate(root) }
+        }
+        overlayLifecycleOwner?.destroy()
+        overlayLifecycleOwner = null
+    }
+
+    private fun openNativeSystemPanelAfterClosing() {
+        detachPanelImmediately()
+        mainHandler.postDelayed({
+            if (!AkAccessibilityService.openSystemNotifications()) {
+                systemPanelController.openSystemSettings()
+            }
+        }, 90L)
+    }
+
+    private fun launchShadeSetupScreen() {
+        val intent = Intent(serviceContext, MainActivity::class.java).apply {
+            putExtra(MainActivity.EXTRA_OPEN_ROUTE, AkRoute.ShadeSetup.route)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        runCatching { serviceContext.startActivity(intent) }
+    }
+
+    private fun copyNotificationToClipboard(entry: NotificationEntryModel) {
+        notificationRepository.copyNotificationText(entry)
+    }
+
+    private class ShadeRootFrameLayout(
+        context: Context,
+        private val onBackPressed: () -> Unit,
+    ) : FrameLayout(context) {
+        private var backCallback: Any? = null
+
+        init {
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+
+        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                    onBackPressed()
+                }
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                backCallback = Api33BackSupport.register(this, onBackPressed)
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Api33BackSupport.unregister(this, backCallback)
+                backCallback = null
+            }
+            super.onDetachedFromWindow()
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.LOLLIPOP_MR1)
+    private object Api22OverlayParams {
+        fun createTriggerParams(heightPx: Int): WindowManager.LayoutParams {
+            return WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                heightPx,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    Api28CutoutSupport.allowShortEdges(this)
+                }
+            }
+        }
+
+        fun createPanelParams(interactive: Boolean): WindowManager.LayoutParams {
+            return WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                if (interactive) interactivePanelFlags() else draggingPanelFlags(),
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    Api28CutoutSupport.allowShortEdges(this)
+                }
+            }
+        }
+
+        fun draggingPanelFlags(): Int {
+            return WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        }
+
+        fun interactivePanelFlags(): Int {
+            return WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private object Api28CutoutSupport {
+        fun allowShortEdges(params: WindowManager.LayoutParams) {
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private object Api30WindowMetrics {
+        fun heightPx(wm: WindowManager): Int = wm.currentWindowMetrics.bounds.height()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private object Api33BackSupport {
+        fun register(view: View, onBack: () -> Unit): Any? {
+            val dispatcher = view.findOnBackInvokedDispatcher() ?: return null
+            val cb = OnBackInvokedCallback { onBack() }
+            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+            return cb
+        }
+
+        fun unregister(view: View, token: Any?) {
+            val cb = token as? OnBackInvokedCallback ?: return
+            view.findOnBackInvokedDispatcher()?.unregisterOnBackInvokedCallback(cb)
+        }
+    }
+}
