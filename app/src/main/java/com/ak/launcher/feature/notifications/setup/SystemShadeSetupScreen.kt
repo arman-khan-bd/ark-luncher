@@ -96,7 +96,7 @@ fun SystemShadeSetupScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "PRIVACY & BEHAVIOR GUARANTEE",
-                        style = styles.hudSection,
+                        style = styles.menuItem,
                         color = AkColors.Cyan,
                     )
                     Text(
@@ -120,7 +120,7 @@ fun SystemShadeSetupScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "OVERLAY TRIGGER CONTROLS",
-                        style = styles.hudSection,
+                        style = styles.menuItem,
                         color = AkColors.Cyan,
                     )
                     AkCommandRow(
@@ -176,7 +176,7 @@ fun SystemShadeSetupScreen(
                         } else {
                             "STEP 1 // RESTRICTED SETTINGS NOTE"
                         },
-                        style = styles.hudSection,
+                        style = styles.menuItem,
                         color = AkColors.Cyan,
                     )
                     Text(
@@ -208,7 +208,7 @@ fun SystemShadeSetupScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "STEP 2 // ACCESSIBILITY OVERLAY SERVICE",
-                        style = styles.hudSection,
+                        style = styles.menuItem,
                         color = AkColors.Cyan,
                     )
                     Text(
@@ -235,7 +235,7 @@ fun SystemShadeSetupScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "STEP 3 // NOTIFICATION LISTENER (OPTIONAL)",
-                        style = styles.hudSection,
+                        style = styles.menuItem,
                         color = AkColors.Cyan,
                     )
                     Text(
@@ -258,7 +258,7 @@ fun SystemShadeSetupScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "STEP 4 // MODIFY SYSTEM SETTINGS (OPTIONAL)",
-                        style = styles.hudSection,
+                        style = styles.menuItem,
                         color = AkColors.Cyan,
                     )
                     Text(
@@ -281,7 +281,7 @@ fun SystemShadeSetupScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "STEP 5 // DO NOT DISTURB POLICY (OPTIONAL)",
-                        style = styles.hudSection,
+                        style = styles.menuItem,
                         color = AkColors.Cyan,
                     )
                     Text(
