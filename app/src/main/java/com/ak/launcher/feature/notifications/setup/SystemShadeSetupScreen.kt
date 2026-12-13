@@ -326,7 +326,7 @@ fun SystemShadeSetupScreen(
                         metaTag = perms.shizukuStatus.label,
                         leadingIcon = Icons.Outlined.Terminal,
                         active = perms.shizukuStatus == ShizukuStatus.READY,
-                        isRisky = perms.shizukuStatus == ShizukuStatus.PERMISSION_REQUIRED,
+                        isLockedOrRisky = perms.shizukuStatus == ShizukuStatus.PERMISSION_REQUIRED,
                         onClick = viewModel::requestOrOpenShizuku,
                     )
                 }
