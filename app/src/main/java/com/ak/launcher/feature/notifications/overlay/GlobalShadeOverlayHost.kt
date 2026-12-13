@@ -30,6 +30,8 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ak.launcher.MainActivity
+import com.ak.launcher.core.database.entity.AppNotificationRuleEntity
+import com.ak.launcher.core.database.entity.NotificationHistoryEntity
 import com.ak.launcher.core.datastore.LauncherPreferences
 import com.ak.launcher.core.datastore.PreferencesManager
 import com.ak.launcher.core.system.AkAccessibilityService
@@ -42,6 +44,7 @@ import com.ak.launcher.feature.notifications.NotificationFilterTab
 import com.ak.launcher.feature.notifications.NotificationPanelSheet
 import com.ak.launcher.feature.notifications.NotificationRepository
 import com.ak.launcher.feature.notifications.NotificationShadeLogic
+import com.ak.launcher.feature.notifications.SnoozedNotificationModel
 import com.ak.launcher.feature.notifications.SystemControlsSnapshot
 import com.ak.launcher.feature.notifications.SystemPanelController
 import com.ak.launcher.feature.widgets.data.MediaControlRepository
@@ -367,18 +370,39 @@ class GlobalShadeOverlayHost(
                 val rawGroups by notificationRepository.groups.collectAsStateWithLifecycle()
                 val filterTab by currentFilterTab.collectAsStateWithLifecycle()
                 val mutedPackages by notificationRepository.mutedPackages.collectAsStateWithLifecycle()
+                val pinnedPackages by notificationRepository.pinnedPackages.collectAsStateWithLifecycle()
+                val locallySnoozedKeys by notificationRepository.locallySnoozedKeys.collectAsStateWithLifecycle()
+                val snoozedEntries by notificationRepository.snoozed.collectAsStateWithLifecycle()
+                val historyEntries by notificationRepository.historyEntries.collectAsStateWithLifecycle(initialValue = emptyList<NotificationHistoryEntity>())
+                val appRules by notificationRepository.appRules.collectAsStateWithLifecycle(initialValue = emptyList<AppNotificationRuleEntity>())
                 val torchEnabled by actionController.torchEnabledFlow.collectAsStateWithLifecycle(initialValue = false)
                 val controls by currentControls.collectAsStateWithLifecycle()
                 val mediaState by currentMedia.collectAsStateWithLifecycle()
 
-                val summary = NotificationShadeLogic.summarizeGroups(rawGroups, mutedPackages)
-                val filteredGroups = NotificationShadeLogic.filterGroups(rawGroups, filterTab, mutedPackages)
+                val summary = NotificationShadeLogic.summarizeGroups(
+                    groups = rawGroups,
+                    mutedPackages = mutedPackages,
+                    pinnedPackages = pinnedPackages,
+                    snoozedCount = snoozedEntries.size,
+                    locallySnoozedKeys = locallySnoozedKeys,
+                )
+                val partition = NotificationShadeLogic.partitionGroups(
+                    groups = rawGroups,
+                    filterTab = filterTab,
+                    mutedPackages = mutedPackages,
+                    pinnedPackages = pinnedPackages,
+                    locallySnoozedKeys = locallySnoozedKeys,
+                )
 
                 AkLauncherTheme(preferences = prefs) {
                     NotificationPanelSheet(
                         telemetry = telemetry,
                         listenerAccessEnabled = listenerEnabled,
-                        groups = filteredGroups,
+                        groups = partition.primaryGroups,
+                        silentGroups = partition.silentGroups,
+                        snoozedEntries = snoozedEntries,
+                        historyEntries = historyEntries,
+                        appRules = appRules,
                         filterTab = filterTab,
                         mutedPackages = mutedPackages,
                         summary = summary,
@@ -520,8 +544,21 @@ class GlobalShadeOverlayHost(
                             currentMedia.value = mediaControlRepository.readState()
                         },
                         onSelectFilterTab = { tab -> currentFilterTab.value = tab },
-                        onToggleMutePackage = notificationRepository::toggleMutePackage,
+                        onTogglePinPackage = { pkg, appName ->
+                            notificationRepository.togglePinPackage(pkg, appName)
+                        },
+                        onToggleHidePackage = { pkg, appName ->
+                            notificationRepository.toggleMutePackage(pkg, appName)
+                        },
+                        onToggleMutePackage = { pkg -> notificationRepository.toggleMutePackage(pkg) },
                         onClearMutedPackages = notificationRepository::clearMutedPackages,
+                        onDeleteAppRule = notificationRepository::deleteAppRule,
+                        onSnoozeNotification = { entry, durationMs ->
+                            notificationRepository.snoozeNotification(entry, durationMs)
+                        },
+                        onReleaseLocalSnooze = notificationRepository::releaseLocalSnooze,
+                        onCopyHistoryItem = { item -> notificationRepository.copyHistoryItem(item) },
+                        onClearHistory = notificationRepository::clearHistory,
                         onOpenAppNotificationSettings = { pkg ->
                             detachPanelImmediately()
                             notificationRepository.openAppNotificationSettings(pkg)

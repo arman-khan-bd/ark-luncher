@@ -18,7 +18,8 @@ interface NotificationListenerEntryPoint {
 
 /**
  * Optional system notification listener feeding ak luncher's "System log" panel.
- * The launcher keeps working completely if notification access is not granted.
+ * Supports expand/collapse extras, images, conversations, silent ranking, ongoing/progress,
+ * inline replies, actions, snoozing, local history, and per-app pin/hide rules.
  */
 class AkNotificationListener : NotificationListenerService() {
 
@@ -55,10 +56,35 @@ class AkNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        repository.refreshFromNotifications(runCatching { activeNotifications }.getOrNull())
+        refreshAll(safeCurrentRanking())
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
+        refreshAll(rankingMap ?: safeCurrentRanking())
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        repository.refreshFromNotifications(runCatching { activeNotifications }.getOrNull())
+        sbn?.let { repository.recordNotificationRemoved(it.key, reason = -1) }
+        refreshAll(safeCurrentRanking())
     }
+
+    override fun onNotificationRemoved(
+        sbn: StatusBarNotification?,
+        rankingMap: RankingMap?,
+        reason: Int,
+    ) {
+        sbn?.let { repository.recordNotificationRemoved(it.key, reason = reason) }
+        refreshAll(rankingMap ?: safeCurrentRanking())
+    }
+
+    override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
+        refreshAll(rankingMap ?: safeCurrentRanking())
+    }
+
+    private fun refreshAll(rankingMap: RankingMap?) {
+        val active = runCatching { activeNotifications }.getOrNull()
+        repository.refreshFromNotifications(active, rankingMap)
+    }
+
+    private fun safeCurrentRanking(): RankingMap? = runCatching { currentRanking }.getOrNull()
 }

@@ -7,11 +7,13 @@ import com.ak.launcher.core.database.dao.CommandMacroDao
 import com.ak.launcher.core.database.dao.CustomCommandDao
 import com.ak.launcher.core.database.dao.HomeWidgetDao
 import com.ak.launcher.core.database.dao.PinnedAppDao
+import com.ak.launcher.core.database.entity.AppNotificationRuleEntity
 import com.ak.launcher.core.database.entity.CommandMacroEntity
 import com.ak.launcher.core.database.entity.CustomCommandEntity
 import com.ak.launcher.core.database.entity.HomeFolderEntity
 import com.ak.launcher.core.database.entity.HomeTileEntity
 import com.ak.launcher.core.database.entity.HomeTileKind
+import com.ak.launcher.core.database.entity.NotificationHistoryEntity
 import com.ak.launcher.core.database.entity.PinnedAppEntity
 import com.ak.launcher.core.datastore.LauncherPreferences
 import com.ak.launcher.core.datastore.PreferencesManager
@@ -42,6 +44,7 @@ import com.ak.launcher.feature.notifications.NotificationFilterTab
 import com.ak.launcher.feature.notifications.NotificationRepository
 import com.ak.launcher.feature.notifications.NotificationShadeLogic
 import com.ak.launcher.feature.notifications.NotificationShadeSummary
+import com.ak.launcher.feature.notifications.SnoozedNotificationModel
 import com.ak.launcher.feature.notifications.SystemControlsSnapshot
 import com.ak.launcher.feature.notifications.SystemPanelController
 import com.ak.launcher.feature.search.UniversalSearchEngine
@@ -369,6 +372,10 @@ class HomeViewModel @Inject constructor(
         val globalShadeConnected: Boolean,
         val listenerEnabled: Boolean,
         val groups: List<AppNotificationGroup>,
+        val silentGroups: List<AppNotificationGroup>,
+        val snoozedEntries: List<SnoozedNotificationModel>,
+        val historyEntries: List<NotificationHistoryEntity>,
+        val appRules: List<AppNotificationRuleEntity>,
         val filterTab: NotificationFilterTab,
         val mutedPackages: Set<String>,
         val summary: NotificationShadeSummary,
@@ -425,29 +432,65 @@ class HomeViewModel @Inject constructor(
         Five(showPanel, manual ?: sysSnap, media, shadeConnected, Unit)
     }
 
+    private val panelRulesAndSnoozeFlow = combine(
+        notificationRepository.mutedPackages,
+        notificationRepository.pinnedPackages,
+        notificationRepository.locallySnoozedKeys,
+        notificationRepository.snoozed,
+        combine(notificationRepository.historyEntries, notificationRepository.appRules) { h, r -> h to r },
+    ) { muted, pinned, localSnoozed, snoozedList, (history, rules) ->
+        Five(muted, pinned, localSnoozed, snoozedList, history to rules)
+    }
+
     private val panelNotificationsBundleFlow = combine(
         notificationRepository.listenerAccessEnabled,
         notificationRepository.groups,
         notificationFilterTab,
-        notificationRepository.mutedPackages,
-    ) { listenerEnabled, rawGroups, filterTab, muted ->
-        val summary = NotificationShadeLogic.summarizeGroups(rawGroups, muted)
-        val filtered = NotificationShadeLogic.filterGroups(rawGroups, filterTab, muted)
-        Five(listenerEnabled, filtered, filterTab, muted, summary)
+        panelRulesAndSnoozeFlow,
+    ) { listenerEnabled, rawGroups, filterTab, extra ->
+        val muted = extra.first
+        val pinned = extra.second
+        val localSnoozed = extra.third
+        val snoozedList = extra.fourth
+        val (history, rules) = extra.fifth
+
+        val summary = NotificationShadeLogic.summarizeGroups(
+            groups = rawGroups,
+            mutedPackages = muted,
+            pinnedPackages = pinned,
+            snoozedCount = snoozedList.size,
+            locallySnoozedKeys = localSnoozed,
+        )
+        val partition = NotificationShadeLogic.partitionGroups(
+            groups = rawGroups,
+            filterTab = filterTab,
+            mutedPackages = muted,
+            pinnedPackages = pinned,
+            locallySnoozedKeys = localSnoozed,
+        )
+        Triple(listenerEnabled to filterTab, partition to summary, Triple(muted, snoozedList, history to rules))
     }
 
     private val panelBundleFlow = combine(
         panelControlsBundleFlow,
         panelNotificationsBundleFlow,
-    ) { ctrl, notif ->
+    ) { ctrl, (head, partAndSum, meta) ->
+        val (listenerEnabled, filterTab) = head
+        val (partition, summary) = partAndSum
+        val (muted, snoozedList, histAndRules) = meta
+        val (history, rules) = histAndRules
         PanelBundle(
             showPanel = ctrl.first,
             globalShadeConnected = ctrl.fourth,
-            listenerEnabled = notif.first,
-            groups = notif.second,
-            filterTab = notif.third,
-            mutedPackages = notif.fourth,
-            summary = notif.fifth,
+            listenerEnabled = listenerEnabled,
+            groups = partition.primaryGroups,
+            silentGroups = partition.silentGroups,
+            snoozedEntries = snoozedList,
+            historyEntries = history,
+            appRules = rules,
+            filterTab = filterTab,
+            mutedPackages = muted,
+            summary = summary,
             controls = ctrl.second,
             mediaState = ctrl.third,
         )
@@ -516,6 +559,10 @@ class HomeViewModel @Inject constructor(
             globalShadeConnected = panel.globalShadeConnected && prefs.globalShadeOverlayEnabled,
             notificationAccessEnabled = panel.listenerEnabled,
             notificationGroups = panel.groups,
+            silentNotificationGroups = panel.silentGroups,
+            snoozedNotificationEntries = panel.snoozedEntries,
+            notificationHistoryEntries = panel.historyEntries,
+            notificationAppRules = panel.appRules,
             notificationFilterTab = panel.filterTab,
             mutedNotificationPackages = panel.mutedPackages,
             notificationSummary = panel.summary,
@@ -835,12 +882,42 @@ class HomeViewModel @Inject constructor(
         notificationFilterTab.value = tab
     }
 
+    fun togglePinNotificationPackage(packageName: String, appName: String) {
+        notificationRepository.togglePinPackage(packageName, appName)
+    }
+
+    fun toggleHideNotificationPackage(packageName: String, appName: String) {
+        notificationRepository.toggleMutePackage(packageName, appName)
+    }
+
     fun toggleMuteNotificationPackage(packageName: String) {
         notificationRepository.toggleMutePackage(packageName)
     }
 
     fun clearMutedNotificationPackages() {
         notificationRepository.clearMutedPackages()
+    }
+
+    fun deleteNotificationAppRule(packageName: String) {
+        notificationRepository.deleteAppRule(packageName)
+    }
+
+    fun snoozeNotification(entry: NotificationEntryModel, durationMs: Long) {
+        notificationRepository.snoozeNotification(entry, durationMs)
+    }
+
+    fun releaseLocalSnooze(key: String) {
+        notificationRepository.releaseLocalSnooze(key)
+    }
+
+    fun copyNotificationHistoryItem(item: NotificationHistoryEntity) {
+        if (notificationRepository.copyHistoryItem(item)) {
+            appendLog("COPIED HISTORY: ${item.appName}")
+        }
+    }
+
+    fun clearNotificationHistory() {
+        notificationRepository.clearHistory()
     }
 
     fun triggerNotificationAction(action: NotificationButtonAction) {

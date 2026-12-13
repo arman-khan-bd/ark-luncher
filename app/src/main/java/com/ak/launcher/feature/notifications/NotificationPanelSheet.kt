@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.FlashlightOn
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.LocationOn
@@ -54,11 +56,13 @@ import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.outlined.Wifi
@@ -82,11 +86,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ak.launcher.core.database.entity.AppNotificationRuleEntity
+import com.ak.launcher.core.database.entity.NotificationHistoryEntity
 import com.ak.launcher.core.designsystem.AkColors
 import com.ak.launcher.core.designsystem.LocalAkTextStyles
 import com.ak.launcher.core.designsystem.NotchedCornerShape
@@ -104,15 +111,20 @@ import kotlin.math.roundToInt
 
 /**
  * Full custom System & Notification Shade overlay titled "System log".
- * Replaces relying solely on the OS panel by integrating expanded quick-settings tiles,
- * brightness + auto-brightness, multi-stream audio mixer, live media controls, and
- * rich filterable / expandable notifications.
+ * Integrates NotificationListenerService features (expand/collapse, images, action buttons,
+ * inline replies with smart choices, swipe dismiss, clear all, snooze, grouping, conversations,
+ * silent section, ongoing & progress notifications, local history, and per-app pin/hide rules)
+ * alongside full Quick Settings tiles, audio mixer, brightness, and media controls.
  */
 @Composable
 fun NotificationPanelSheet(
     telemetry: DeviceTelemetry,
     listenerAccessEnabled: Boolean,
     groups: List<AppNotificationGroup>,
+    silentGroups: List<AppNotificationGroup> = emptyList(),
+    snoozedEntries: List<SnoozedNotificationModel> = emptyList(),
+    historyEntries: List<NotificationHistoryEntity> = emptyList(),
+    appRules: List<AppNotificationRuleEntity> = emptyList(),
     filterTab: NotificationFilterTab,
     mutedPackages: Set<String>,
     summary: NotificationShadeSummary,
@@ -150,8 +162,15 @@ fun NotificationPanelSheet(
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
     onSelectFilterTab: (NotificationFilterTab) -> Unit,
+    onTogglePinPackage: (String, String) -> Unit = { _, _ -> },
+    onToggleHidePackage: (String, String) -> Unit = { _, _ -> },
     onToggleMutePackage: (String) -> Unit,
     onClearMutedPackages: () -> Unit,
+    onDeleteAppRule: (String) -> Unit = {},
+    onSnoozeNotification: (NotificationEntryModel, Long) -> Unit = { _, _ -> },
+    onReleaseLocalSnooze: (String) -> Unit = {},
+    onCopyHistoryItem: (NotificationHistoryEntity) -> Unit = {},
+    onClearHistory: () -> Unit = {},
     onOpenAppNotificationSettings: (String) -> Unit,
     onTriggerNotificationAction: (NotificationButtonAction) -> Unit,
     onCopyNotificationText: (NotificationEntryModel) -> Unit,
@@ -169,7 +188,9 @@ fun NotificationPanelSheet(
 
     var qsExpanded by remember { mutableStateOf(false) }
     var audioMixerExpanded by remember { mutableStateOf(false) }
-
+    var silentSectionExpanded by remember { mutableStateOf(false) }
+    var snoozedSectionExpanded by remember { mutableStateOf(false) }
+    var showRulesDrawer by remember { mutableStateOf(false) }
     val insetModifier = if (globalOverlayConnected) {
         Modifier.statusBarsPadding()
     } else {
@@ -194,7 +215,7 @@ fun NotificationPanelSheet(
             onTrailingAction = onClose,
         )
 
-        // System status header strip + QS / Android Settings quick shortcuts
+        // System status header strip + QS / OS Panel / Shade Setup shortcuts
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -384,16 +405,45 @@ fun NotificationPanelSheet(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            if (appRules.isNotEmpty()) {
+                                SmallHudBadge(
+                                    label = "RULES (${appRules.size})",
+                                    active = showRulesDrawer,
+                                    icon = Icons.Outlined.Tune,
+                                    onClick = { showRulesDrawer = !showRulesDrawer },
+                                )
+                            }
                             if (mutedPackages.isNotEmpty()) {
                                 SmallHudBadge(
-                                    label = "UNMUTE (${mutedPackages.size})",
+                                    label = "UNHIDE (${mutedPackages.size})",
                                     active = false,
                                     isRisky = true,
                                     icon = Icons.Outlined.NotificationsActive,
                                     onClick = onClearMutedPackages,
                                 )
                             }
-                            if (listenerAccessEnabled && summary.totalCount > 0) {
+                            if (filterTab == NotificationFilterTab.HISTORY && historyEntries.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier
+                                        .border(0.8.dp, AkColors.Red, NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp))
+                                        .clickable(onClick = onClearHistory)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteSweep,
+                                        contentDescription = "Clear history",
+                                        tint = AkColors.Red,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = "CLR HIST",
+                                        style = styles.consoleCaption,
+                                        color = AkColors.Red,
+                                    )
+                                }
+                            } else if (listenerAccessEnabled && summary.totalCount > 0) {
                                 Row(
                                     modifier = Modifier
                                         .border(0.8.dp, AkColors.Red, NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp))
@@ -427,8 +477,11 @@ fun NotificationPanelSheet(
                         NotificationFilterTab.entries.forEach { tab ->
                             val count = when (tab) {
                                 NotificationFilterTab.ALL -> summary.totalCount
+                                NotificationFilterTab.CONVERSATIONS -> summary.conversationsCount
                                 NotificationFilterTab.REPLIES -> summary.repliesCount
                                 NotificationFilterTab.ONGOING -> summary.ongoingCount
+                                NotificationFilterTab.SILENT -> summary.silentCount
+                                NotificationFilterTab.HISTORY -> historyEntries.size
                             }
                             SmallHudBadge(
                                 label = "${tab.label} ($count)",
@@ -440,7 +493,61 @@ fun NotificationPanelSheet(
                 }
             }
 
-            if (!listenerAccessEnabled) {
+            // Per-app Pin / Hide Rules Management Drawer
+            if (showRulesDrawer && appRules.isNotEmpty()) {
+                item(key = "app_rules_drawer") {
+                    AppRulesDrawerPanel(
+                        rules = appRules,
+                        onTogglePin = onTogglePinPackage,
+                        onToggleHide = onToggleHidePackage,
+                        onDeleteRule = onDeleteAppRule,
+                        onCloseDrawer = { showRulesDrawer = false },
+                    )
+                }
+            }
+
+            // Snoozed notifications collapsible bar (API 26+ system snoozes + API 21-25 local snoozes)
+            if (filterTab != NotificationFilterTab.HISTORY && snoozedEntries.isNotEmpty()) {
+                item(key = "snoozed_section") {
+                    SnoozedNotificationsSection(
+                        snoozedEntries = snoozedEntries,
+                        expanded = snoozedSectionExpanded,
+                        timeFormatter = timeFormatter,
+                        onToggleExpand = { snoozedSectionExpanded = !snoozedSectionExpanded },
+                        onReleaseLocalSnooze = onReleaseLocalSnooze,
+                    )
+                }
+            }
+
+            if (filterTab == NotificationFilterTab.HISTORY) {
+                if (historyEntries.isEmpty()) {
+                    item(key = "empty_history") {
+                        AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 22.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "NO LOCAL NOTIFICATION HISTORY RECORDED YET",
+                                    style = styles.consoleLine,
+                                    color = AkColors.TextMuted,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    items(historyEntries, key = { it.historyKey }) { item ->
+                        NotificationHistoryCard(
+                            item = item,
+                            timeFormatter = timeFormatter,
+                            onCopy = { onCopyHistoryItem(item) },
+                            onToggleHideApp = { onToggleHidePackage(item.packageName, item.appName) },
+                        )
+                    }
+                }
+            } else if (!listenerAccessEnabled) {
                 item(key = "listener_access_card") {
                     AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -459,7 +566,7 @@ fun NotificationPanelSheet(
                         }
                     }
                 }
-            } else if (groups.isEmpty()) {
+            } else if (groups.isEmpty() && silentGroups.isEmpty()) {
                 item(key = "empty_notifications") {
                     AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
                         Box(
@@ -471,8 +578,11 @@ fun NotificationPanelSheet(
                             Text(
                                 text = when (filterTab) {
                                     NotificationFilterTab.ALL -> "NO ACTIVE SYSTEM NOTIFICATIONS"
+                                    NotificationFilterTab.CONVERSATIONS -> "NO ACTIVE CONVERSATION NOTIFICATIONS"
                                     NotificationFilterTab.REPLIES -> "NO REPLY-ENABLED NOTIFICATIONS"
-                                    NotificationFilterTab.ONGOING -> "NO ONGOING / MEDIA NOTIFICATIONS"
+                                    NotificationFilterTab.ONGOING -> "NO ONGOING OR PROGRESS NOTIFICATIONS"
+                                    NotificationFilterTab.SILENT -> "NO SILENT NOTIFICATIONS"
+                                    NotificationFilterTab.HISTORY -> ""
                                 },
                                 style = styles.consoleLine,
                                 color = AkColors.TextMuted,
@@ -481,18 +591,97 @@ fun NotificationPanelSheet(
                     }
                 }
             } else {
-                items(groups, key = { it.packageName }) { group ->
+                // Primary section (Alerting / Pinned / Conversations / Filtered Tab)
+                items(groups, key = { "pri_${it.packageName}" }) { group ->
                     AppNotificationGroupCard(
                         group = group,
                         timeFormatter = timeFormatter,
                         onOpenEntry = onOpenNotification,
                         onDismiss = onDismissNotification,
                         onReply = onInlineReply,
+                        onSnooze = onSnoozeNotification,
                         onTriggerAction = onTriggerNotificationAction,
                         onCopyEntry = onCopyNotificationText,
-                        onMuteApp = { onToggleMutePackage(group.packageName) },
+                        onTogglePin = { onTogglePinPackage(group.packageName, group.appName) },
+                        onMuteApp = { onToggleHidePackage(group.packageName, group.appName) },
                         onAppNotifSettings = { onOpenAppNotificationSettings(group.packageName) },
                     )
+                }
+
+                // Dedicated Collapsible Silent Section in ALL mode
+                if (filterTab == NotificationFilterTab.ALL && silentGroups.isNotEmpty()) {
+                    item(key = "silent_section_header") {
+                        val silentCount = silentGroups.sumOf { it.entries.size }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    0.8.dp,
+                                    if (silentSectionExpanded) AkColors.Cyan else AkColors.Line,
+                                    NotchedCornerShape(6.dp, 0.dp, 6.dp, 0.dp),
+                                )
+                                .background(AkColors.PanelTranslucent)
+                                .clickable { silentSectionExpanded = !silentSectionExpanded }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.NotificationsOff,
+                                    contentDescription = "Silent notifications",
+                                    tint = AkColors.SoftCyan,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "SILENT NOTIFICATIONS ($silentCount)",
+                                    style = styles.consoleCaption,
+                                    color = AkColors.SoftCyan,
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = if (silentSectionExpanded) "COLLAPSE" else "EXPAND",
+                                    style = styles.consoleCaption.copy(fontSize = 9.sp),
+                                    color = AkColors.Cyan,
+                                )
+                                Icon(
+                                    imageVector = if (silentSectionExpanded) {
+                                        Icons.Outlined.KeyboardArrowUp
+                                    } else {
+                                        Icons.Outlined.KeyboardArrowDown
+                                    },
+                                    contentDescription = null,
+                                    tint = AkColors.Cyan,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    if (silentSectionExpanded) {
+                        items(silentGroups, key = { "sil_${it.packageName}" }) { group ->
+                            AppNotificationGroupCard(
+                                group = group,
+                                timeFormatter = timeFormatter,
+                                onOpenEntry = onOpenNotification,
+                                onDismiss = onDismissNotification,
+                                onReply = onInlineReply,
+                                onSnooze = onSnoozeNotification,
+                                onTriggerAction = onTriggerNotificationAction,
+                                onCopyEntry = onCopyNotificationText,
+                                onTogglePin = { onTogglePinPackage(group.packageName, group.appName) },
+                                onMuteApp = { onToggleHidePackage(group.packageName, group.appName) },
+                                onAppNotifSettings = { onOpenAppNotificationSettings(group.packageName) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -528,6 +717,249 @@ fun NotificationPanelSheet(
                     .height(3.dp)
                     .background(AkColors.Line),
             )
+        }
+    }
+}
+
+@Composable
+private fun AppRulesDrawerPanel(
+    rules: List<AppNotificationRuleEntity>,
+    onTogglePin: (String, String) -> Unit,
+    onToggleHide: (String, String) -> Unit,
+    onDeleteRule: (String) -> Unit,
+    onCloseDrawer: () -> Unit,
+) {
+    val styles = LocalAkTextStyles.current
+    AkFramedPanel(modifier = Modifier.fillMaxWidth(), contentPadding = 10.dp, active = true) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "PER-APP PIN & HIDE RULES",
+                    style = styles.consoleCaption,
+                    color = AkColors.Cyan,
+                )
+                SmallHudBadge(label = "CLOSE", active = false, onClick = onCloseDrawer)
+            }
+            rules.forEach { rule ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.7.dp, AkColors.LineSubtle)
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = rule.appName,
+                        style = styles.consoleCaption,
+                        color = AkColors.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmallHudBadge(
+                            label = if (rule.isPinned) "PINNED" else "PIN",
+                            active = rule.isPinned,
+                            icon = Icons.Outlined.PushPin,
+                            onClick = { onTogglePin(rule.packageName, rule.appName) },
+                        )
+                        SmallHudBadge(
+                            label = if (rule.isHidden) "HIDDEN" else "HIDE",
+                            active = rule.isHidden,
+                            isRisky = rule.isHidden,
+                            icon = Icons.Outlined.NotificationsOff,
+                            onClick = { onToggleHide(rule.packageName, rule.appName) },
+                        )
+                        SmallHudBadge(
+                            label = "CLR",
+                            active = false,
+                            onClick = { onDeleteRule(rule.packageName) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SnoozedNotificationsSection(
+    snoozedEntries: List<SnoozedNotificationModel>,
+    expanded: Boolean,
+    timeFormatter: SimpleDateFormat,
+    onToggleExpand: () -> Unit,
+    onReleaseLocalSnooze: (String) -> Unit,
+) {
+    val styles = LocalAkTextStyles.current
+    AkFramedPanel(modifier = Modifier.fillMaxWidth(), contentPadding = 8.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Snooze,
+                        contentDescription = "Snoozed",
+                        tint = AkColors.Cyan,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = "SNOOZED (${snoozedEntries.size})",
+                        style = styles.consoleCaption,
+                        color = AkColors.Cyan,
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = AkColors.SoftCyan,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            if (expanded) {
+                snoozedEntries.forEach { snoozed ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(0.7.dp, AkColors.LineSubtle)
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${snoozed.appName}: ${snoozed.title}",
+                                style = styles.consoleCaption,
+                                color = AkColors.Text,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "At ${timeFormatter.format(Date(snoozed.snoozedAtMs))} • ${if (snoozed.isSystemSnooze) "OS SNOOZE" else "TIMED"}",
+                                style = styles.consoleCaption.copy(fontSize = 9.sp),
+                                color = AkColors.SoftCyan,
+                            )
+                        }
+                        if (!snoozed.isSystemSnooze) {
+                            SmallHudBadge(
+                                label = "WAKE",
+                                active = true,
+                                onClick = { onReleaseLocalSnooze(snoozed.key) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationHistoryCard(
+    item: NotificationHistoryEntity,
+    timeFormatter: SimpleDateFormat,
+    onCopy: () -> Unit,
+    onToggleHideApp: () -> Unit,
+) {
+    val styles = LocalAkTextStyles.current
+    AkFramedPanel(modifier = Modifier.fillMaxWidth(), contentPadding = 9.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.History,
+                        contentDescription = null,
+                        tint = AkColors.Cyan,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = item.appName.uppercase(Locale.US),
+                        style = styles.consoleCaption,
+                        color = AkColors.Cyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = item.status,
+                        style = styles.consoleCaption.copy(fontSize = 8.sp),
+                        color = if (item.status == "ACTIVE") AkColors.Cyan else AkColors.SoftCyan,
+                        modifier = Modifier
+                            .border(0.6.dp, AkColors.Line)
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+                Text(
+                    text = timeFormatter.format(Date(item.updatedAtMs)),
+                    style = styles.consoleCaption.copy(fontSize = 10.sp),
+                    color = AkColors.SoftCyan,
+                )
+            }
+            if (item.title.isNotEmpty()) {
+                Text(
+                    text = item.title,
+                    style = styles.menuItem.copy(fontSize = 13.sp),
+                    color = AkColors.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (item.bodyText.isNotEmpty()) {
+                Text(
+                    text = item.bodyText,
+                    style = styles.consoleLine.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                    color = AkColors.SoftCyan,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (item.isConversation) {
+                    Text(text = "CHAT", style = styles.consoleCaption.copy(fontSize = 8.sp), color = AkColors.Cyan)
+                }
+                if (item.isOngoing) {
+                    Text(text = "ONGOING", style = styles.consoleCaption.copy(fontSize = 8.sp), color = AkColors.SoftCyan)
+                }
+                if (item.isSilent) {
+                    Text(text = "SILENT", style = styles.consoleCaption.copy(fontSize = 8.sp), color = AkColors.TextMuted)
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                SmallHudBadge(
+                    label = "COPY",
+                    active = false,
+                    icon = Icons.Outlined.ContentCopy,
+                    onClick = onCopy,
+                )
+                SmallHudBadge(
+                    label = "HIDE APP",
+                    active = false,
+                    icon = Icons.Outlined.NotificationsOff,
+                    onClick = onToggleHideApp,
+                )
+            }
         }
     }
 }
@@ -928,17 +1360,26 @@ private fun AppNotificationGroupCard(
     onOpenEntry: (NotificationEntryModel) -> Unit,
     onDismiss: (String) -> Unit,
     onReply: (NotificationEntryModel, String) -> Unit,
+    onSnooze: (NotificationEntryModel, Long) -> Unit,
     onTriggerAction: (NotificationButtonAction) -> Unit,
     onCopyEntry: (NotificationEntryModel) -> Unit,
+    onTogglePin: () -> Unit,
     onMuteApp: () -> Unit,
     onAppNotifSettings: () -> Unit,
 ) {
     val styles = LocalAkTextStyles.current
+    var groupExpanded by remember(group.packageName) { mutableStateOf(true) }
 
-    AkFramedPanel(modifier = Modifier.fillMaxWidth(), contentPadding = 10.dp) {
+    AkFramedPanel(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = 10.dp,
+        active = group.isPinned,
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { groupExpanded = !groupExpanded },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -962,20 +1403,36 @@ private fun AppNotificationGroupCard(
                         )
                     }
                     Text(
-                        text = group.appName.uppercase(Locale.US),
+                        text = "${group.appName.uppercase(Locale.US)} (${group.entries.size})",
                         style = styles.menuItem,
                         color = AkColors.Cyan,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (group.isPinned) {
+                        Text(
+                            text = "PINNED",
+                            style = styles.consoleCaption.copy(fontSize = 8.sp),
+                            color = AkColors.Cyan,
+                            modifier = Modifier
+                                .border(0.6.dp, AkColors.Cyan)
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        )
+                    }
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     SmallHudBadge(
-                        label = "MUTE",
+                        label = if (group.isPinned) "UNPIN" else "PIN",
+                        active = group.isPinned,
+                        icon = Icons.Outlined.PushPin,
+                        onClick = onTogglePin,
+                    )
+                    SmallHudBadge(
+                        label = "HIDE",
                         active = false,
                         icon = Icons.Outlined.NotificationsOff,
                         onClick = onMuteApp,
@@ -986,26 +1443,57 @@ private fun AppNotificationGroupCard(
                         icon = Icons.Outlined.Settings,
                         onClick = onAppNotifSettings,
                     )
-                    Text(
-                        text = timeFormatter.format(Date(group.latestPostTimeMs)),
-                        style = styles.consoleCaption,
-                        color = AkColors.SoftCyan,
+                    Icon(
+                        imageVector = if (groupExpanded) {
+                            Icons.Outlined.KeyboardArrowUp
+                        } else {
+                            Icons.Outlined.KeyboardArrowDown
+                        },
+                        contentDescription = if (groupExpanded) "Collapse group" else "Expand group",
+                        tint = AkColors.SoftCyan,
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
 
             HorizontalDivider(thickness = 0.75.dp, color = AkColors.LineSubtle)
 
-            group.entries.forEach { entry ->
-                NotificationEntryRow(
-                    entry = entry,
-                    timeText = timeFormatter.format(Date(entry.postTimeMs)),
-                    onOpen = { onOpenEntry(entry) },
-                    onDismiss = { onDismiss(entry.key) },
-                    onReply = { text -> onReply(entry, text) },
-                    onTriggerAction = onTriggerAction,
-                    onCopy = { onCopyEntry(entry) },
-                )
+            if (!groupExpanded) {
+                val preview = group.entries.firstOrNull()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { groupExpanded = true },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${preview?.title.orEmpty()}${if (!preview?.text.isNullOrBlank()) " — ${preview?.text}" else ""}",
+                        style = styles.consoleCaption,
+                        color = AkColors.SoftCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = timeFormatter.format(Date(group.latestPostTimeMs)),
+                        style = styles.consoleCaption.copy(fontSize = 10.sp),
+                        color = AkColors.SoftCyan,
+                    )
+                }
+            } else {
+                group.entries.forEach { entry ->
+                    NotificationEntryRow(
+                        entry = entry,
+                        timeText = timeFormatter.format(Date(entry.postTimeMs)),
+                        onOpen = { onOpenEntry(entry) },
+                        onDismiss = { onDismiss(entry.key) },
+                        onReply = { text -> onReply(entry, text) },
+                        onSnooze = { durationMs -> onSnooze(entry, durationMs) },
+                        onTriggerAction = onTriggerAction,
+                        onCopy = { onCopyEntry(entry) },
+                    )
+                }
             }
         }
     }
@@ -1018,17 +1506,28 @@ private fun NotificationEntryRow(
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
     onReply: (String) -> Unit,
+    onSnooze: (Long) -> Unit,
     onTriggerAction: (NotificationButtonAction) -> Unit,
     onCopy: () -> Unit,
 ) {
     val styles = LocalAkTextStyles.current
     var dragOffsetX by remember(entry.key) { mutableFloatStateOf(0f) }
     var replying by remember(entry.key) { mutableStateOf(false) }
+    var choosingSnooze by remember(entry.key) { mutableStateOf(false) }
     var expanded by remember(entry.key) { mutableStateOf(false) }
     var replyDraft by remember(entry.key) { mutableStateOf("") }
 
     val shape = NotchedCornerShape(topStartCut = 6.dp, bottomEndCut = 6.dp)
-    val canExpand = entry.textLines.isNotEmpty() || entry.text.length > 90
+    val progressLabel = NotificationShadeLogic.formatProgressLabel(
+        progress = entry.progress,
+        progressMax = entry.progressMax,
+        indeterminate = entry.progressIndeterminate,
+    )
+    val hasExpandableDetails = entry.textLines.isNotEmpty() ||
+        entry.messages.size > 2 ||
+        entry.bigPicture != null ||
+        entry.text.length > 72 ||
+        entry.subText.isNotEmpty()
 
     Column(
         modifier = Modifier
@@ -1036,7 +1535,7 @@ private fun NotificationEntryRow(
             .offset { IntOffset(dragOffsetX.roundToInt(), 0) }
             .clip(shape)
             .background(AkColors.NavyTranslucent, shape)
-            .border(0.8.dp, AkColors.Line, shape)
+            .border(0.8.dp, if (entry.isConversation) AkColors.Cyan else AkColors.Line, shape)
             .pointerInput(entry.key, entry.isClearable) {
                 if (!entry.isClearable) return@pointerInput
                 detectHorizontalDragGestures(
@@ -1058,14 +1557,26 @@ private fun NotificationEntryRow(
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        // Header: Large icon/avatar + title/conversationTitle + tags + time + expand toggle
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (entry.largeIcon != null) {
+                Image(
+                    bitmap = entry.largeIcon,
+                    contentDescription = entry.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(NotchedCornerShape(6.dp, 0.dp, 6.dp, 0.dp))
+                        .border(0.8.dp, AkColors.Cyan, NotchedCornerShape(6.dp, 0.dp, 6.dp, 0.dp)),
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = entry.title,
+                    text = entry.conversationTitle.ifBlank { entry.title },
                     style = styles.menuItem.copy(fontSize = 14.sp),
                     color = AkColors.Text,
                     maxLines = 1,
@@ -1082,14 +1593,24 @@ private fun NotificationEntryRow(
                 }
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (entry.isOngoing) {
+                if (entry.isConversation) {
                     Text(
-                        text = "PIN",
+                        text = "CHAT",
                         style = styles.consoleCaption.copy(fontSize = 8.sp),
                         color = AkColors.Cyan,
+                        modifier = Modifier
+                            .border(0.6.dp, AkColors.Cyan)
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+                if (entry.isOngoing) {
+                    Text(
+                        text = "ONGOING",
+                        style = styles.consoleCaption.copy(fontSize = 8.sp),
+                        color = AkColors.SoftCyan,
                         modifier = Modifier
                             .border(0.6.dp, AkColors.Line)
                             .padding(horizontal = 4.dp, vertical = 1.dp),
@@ -1100,34 +1621,66 @@ private fun NotificationEntryRow(
                     style = styles.consoleCaption.copy(fontSize = 10.sp),
                     color = AkColors.SoftCyan,
                 )
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = if (expanded) "Collapse" else "Expand",
+                    tint = AkColors.Cyan,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable { expanded = !expanded },
+                )
             }
         }
 
+        // Ongoing / Progress bar + exact percent label
         if (entry.progressMax > 0 || entry.progressIndeterminate) {
-            if (entry.progressIndeterminate) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp),
-                    color = AkColors.Cyan,
-                    trackColor = AkColors.Panel,
-                )
-            } else {
-                val frac = (entry.progress.toFloat() / entry.progressMax.coerceAtLeast(1)).coerceIn(0f, 1f)
-                LinearProgressIndicator(
-                    progress = { frac },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp),
-                    color = AkColors.Cyan,
-                    trackColor = AkColors.Panel,
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                if (progressLabel != null) {
+                    Text(
+                        text = progressLabel,
+                        style = styles.consoleCaption.copy(fontSize = 9.sp),
+                        color = AkColors.Cyan,
+                    )
+                }
+                if (entry.progressIndeterminate) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp),
+                        color = AkColors.Cyan,
+                        trackColor = AkColors.Panel,
+                    )
+                } else {
+                    val frac = (entry.progress.toFloat() / entry.progressMax.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    LinearProgressIndicator(
+                        progress = { frac },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp),
+                        color = AkColors.Cyan,
+                        trackColor = AkColors.Panel,
+                    )
+                }
             }
         }
 
-        if (expanded && entry.textLines.isNotEmpty()) {
+        // Conversation messages (MessagingStyle)
+        if (entry.messages.isNotEmpty()) {
+            val visibleMsgs = if (expanded) entry.messages else entry.messages.takeLast(2)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                visibleMsgs.forEach { msg ->
+                    Text(
+                        text = if (msg.sender.isNotBlank()) "${msg.sender}: ${msg.text}" else msg.text,
+                        style = styles.consoleLine.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                        color = AkColors.SoftCyan,
+                        maxLines = if (expanded) 4 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else if (expanded && entry.textLines.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                entry.textLines.take(6).forEach { line ->
+                entry.textLines.take(8).forEach { line ->
                     Text(
                         text = line,
                         style = styles.consoleLine.copy(fontSize = 11.sp, lineHeight = 15.sp),
@@ -1142,11 +1695,26 @@ private fun NotificationEntryRow(
                 text = entry.text,
                 style = styles.consoleLine.copy(fontSize = 12.sp, lineHeight = 16.sp),
                 color = AkColors.SoftCyan,
-                maxLines = if (expanded) 10 else 3,
+                maxLines = if (expanded) 12 else 3,
                 overflow = TextOverflow.Ellipsis,
             )
         }
 
+        // Big Picture Notification Image Preview
+        if (entry.bigPicture != null) {
+            Image(
+                bitmap = entry.bigPicture,
+                contentDescription = entry.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = if (expanded) 220.dp else 108.dp)
+                    .clip(NotchedCornerShape(6.dp, 0.dp, 6.dp, 0.dp))
+                    .border(0.8.dp, AkColors.Line, NotchedCornerShape(6.dp, 0.dp, 6.dp, 0.dp)),
+            )
+        }
+
+        // Action Bar: System Actions + Reply + Snooze + Expand + Copy + Clear
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1171,7 +1739,16 @@ private fun NotificationEntryRow(
                 )
             }
 
-            if (canExpand) {
+            if (entry.isClearable) {
+                SmallHudBadge(
+                    label = "SNOOZE",
+                    active = choosingSnooze,
+                    icon = Icons.Outlined.Snooze,
+                    onClick = { choosingSnooze = !choosingSnooze },
+                )
+            }
+
+            if (hasExpandableDetails) {
                 SmallHudBadge(
                     label = if (expanded) "LESS" else "MORE",
                     active = expanded,
@@ -1195,7 +1772,59 @@ private fun NotificationEntryRow(
             }
         }
 
+        // Snooze duration picker
+        if (choosingSnooze && entry.isClearable) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "SNOOZE FOR:",
+                    style = styles.consoleCaption.copy(fontSize = 9.sp),
+                    color = AkColors.SoftCyan,
+                )
+                listOf(
+                    15 * 60_000L to "15M",
+                    30 * 60_000L to "30M",
+                    60 * 60_000L to "1H",
+                    120 * 60_000L to "2H",
+                ).forEach { (durationMs, label) ->
+                    SmallHudBadge(
+                        label = label,
+                        active = false,
+                        onClick = {
+                            choosingSnooze = false
+                            onSnooze(durationMs)
+                        },
+                    )
+                }
+            }
+        }
+
+        // Inline Reply (with quick RemoteInput choices if available)
         if (replying && entry.replyAction != null) {
+            if (entry.replyAction.choices.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    entry.replyAction.choices.forEach { choice ->
+                        SmallHudBadge(
+                            label = choice,
+                            active = false,
+                            onClick = {
+                                onReply(choice)
+                                replying = false
+                            },
+                        )
+                    }
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

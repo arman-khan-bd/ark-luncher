@@ -1,7 +1,9 @@
 package com.ak.launcher.feature.home
 
+import com.ak.launcher.core.database.entity.AppNotificationRuleEntity
 import com.ak.launcher.core.database.entity.HomeFolderEntity
 import com.ak.launcher.core.database.entity.HomeTileEntity
+import com.ak.launcher.core.database.entity.NotificationHistoryEntity
 import com.ak.launcher.core.database.entity.PinnedAppEntity
 import com.ak.launcher.core.model.GestureAction
 import com.ak.launcher.core.model.LauncherThemeMode
@@ -13,6 +15,7 @@ import com.ak.launcher.feature.keyboard.KeyboardUiState
 import com.ak.launcher.feature.notifications.AppNotificationGroup
 import com.ak.launcher.feature.notifications.NotificationFilterTab
 import com.ak.launcher.feature.notifications.NotificationShadeSummary
+import com.ak.launcher.feature.notifications.SnoozedNotificationModel
 import com.ak.launcher.feature.notifications.SystemControlsSnapshot
 import com.ak.launcher.feature.search.UniversalSearchResult
 import com.ak.launcher.feature.widgets.data.MediaControlState
@@ -62,6 +65,10 @@ data class HomeUiState(
     val globalShadeConnected: Boolean = false,
     val notificationAccessEnabled: Boolean = false,
     val notificationGroups: List<AppNotificationGroup> = emptyList(),
+    val silentNotificationGroups: List<AppNotificationGroup> = emptyList(),
+    val snoozedNotificationEntries: List<SnoozedNotificationModel> = emptyList(),
+    val notificationHistoryEntries: List<NotificationHistoryEntity> = emptyList(),
+    val notificationAppRules: List<AppNotificationRuleEntity> = emptyList(),
     val notificationFilterTab: NotificationFilterTab = NotificationFilterTab.ALL,
     val mutedNotificationPackages: Set<String> = emptySet(),
     val notificationSummary: NotificationShadeSummary = NotificationShadeSummary(0, 0, 0, 0),
