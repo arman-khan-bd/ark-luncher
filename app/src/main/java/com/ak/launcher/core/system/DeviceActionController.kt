@@ -52,25 +52,20 @@ class DeviceActionController @Inject constructor(
 
     val torchEnabledFlow: Flow<Boolean> = callbackFlow {
         val cm = cameraManager
-        if (cm == null) {
+        if (cm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             trySend(false)
             awaitClose { }
             return@callbackFlow
         }
-        val callback = object : CameraManager.TorchCallback() {
-            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+        val callback = TorchApi23.createCallback(
+            onChanged = { enabled ->
                 currentTorchState = enabled
                 trySend(enabled)
-            }
-
-            override fun onTorchModeUnavailable(cameraId: String) {
-                currentTorchState = false
-                trySend(false)
-            }
-        }
-        runCatching { cm.registerTorchCallback(callback, Handler(Looper.getMainLooper())) }
+            },
+        )
+        TorchApi23.register(cm, callback, Handler(Looper.getMainLooper()))
         awaitClose {
-            runCatching { cm.unregisterTorchCallback(callback) }
+            TorchApi23.unregister(cm, callback)
         }
     }
 
@@ -98,18 +93,12 @@ class DeviceActionController @Inject constructor(
     }
 
     fun toggleTorch(explicitState: Boolean? = null): Result<Boolean> {
-        val cm = cameraManager ?: return Result.failure(IllegalStateException("Camera hardware unavailable"))
-        return runCatching {
-            val flashCameraId = cm.cameraIdList.firstOrNull { id ->
-                cm.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            } ?: error("No hardware flash detected")
-
-            val target = explicitState ?: !currentTorchState
-            cm.setTorchMode(flashCameraId, target)
-            currentTorchState = target
-            target
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return Result.failure(IllegalStateException("Torch control requires Android 6.0 or newer"))
         }
+        val cm = cameraManager ?: return Result.failure(IllegalStateException("Camera hardware unavailable"))
+        return TorchApi23.toggle(cm, currentTorchState, explicitState)
+            .onSuccess { currentTorchState = it }
     }
 
     fun openWifiPanel(): Boolean {
@@ -165,7 +154,8 @@ class DeviceActionController @Inject constructor(
     suspend fun loadLaunchableApps(): List<InstalledApp> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolved = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+        val queryFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PackageManager.MATCH_ALL else 0
+        val resolved = pm.queryIntentActivities(intent, queryFlags)
         resolved
             .asSequence()
             .filter { it.activityInfo.packageName != context.packageName }
@@ -373,5 +363,36 @@ class DeviceActionController @Inject constructor(
     @RequiresApi(Build.VERSION_CODES.Q)
     private object WifiPanelApi29 {
         fun createPanelIntent(): Intent = Intent(Settings.Panel.ACTION_WIFI)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.M)
+    private object TorchApi23 {
+        fun createCallback(onChanged: (Boolean) -> Unit): CameraManager.TorchCallback {
+            return object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) = onChanged(enabled)
+                override fun onTorchModeUnavailable(cameraId: String) = onChanged(false)
+            }
+        }
+
+        fun register(cm: CameraManager, callback: CameraManager.TorchCallback, handler: Handler) {
+            runCatching { cm.registerTorchCallback(callback, handler) }
+        }
+
+        fun unregister(cm: CameraManager, callback: CameraManager.TorchCallback) {
+            runCatching { cm.unregisterTorchCallback(callback) }
+        }
+
+        fun toggle(cm: CameraManager, current: Boolean, explicit: Boolean?): Result<Boolean> {
+            return runCatching {
+                val flashCameraId = cm.cameraIdList.firstOrNull { id ->
+                    cm.getCameraCharacteristics(id)
+                        .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                } ?: error("No hardware flash detected")
+
+                val target = explicit ?: !current
+                cm.setTorchMode(flashCameraId, target)
+                target
+            }
+        }
     }
 }

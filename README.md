@@ -1,8 +1,6 @@
 # ak luncher
 
-Futuristic sci-fi console Android Home Launcher built with **Kotlin**, **Jetpack Compose**, **MVVM**, **Hilt**, **Room**, **DataStore**, and **Kotlin Flow** (`minSdk 23` / Android 6.0 Marshmallow, `targetSdk 37`).
-
-> **Note on Android 5.0/5.1 vs Android 6.0+:** Modern Jetpack Compose (`1.13.x`), Room (`2.8.x`), Hilt (`2.61`), Lifecycle (`2.9.x`), Activity (`1.10.x`), and Biometric (`1.4.x`) require at least `minSdk 23` (Android 6.0 Marshmallow). Android 5.0/5.1 (API 21–22) is unsupported by those libraries without downgrading the entire Compose/Kotlin/AGP toolchain.
+Futuristic sci-fi console Android Home Launcher built with **Kotlin**, **Jetpack Compose**, **MVVM**, **Hilt**, **Room**, **DataStore**, and **Kotlin Flow** (`minSdk 21` / Android 5.0 Lollipop, `targetSdk 37`).
 
 ## Core Features
 - **Two Home Themes:** Switchable **Console** and **Grid** themes with swipe pages, persistent Dock, Folders, drag-and-drop, and long-press menus saved in Room.
@@ -25,7 +23,7 @@ In your GitHub repository **Settings → Secrets and variables → Actions**, ad
 - `KEY_ALIAS`: Key alias
 - `KEY_PASSWORD`: Key password
 
-If these secrets are not set, the workflow signs the R8 release APK with Android's local debug key (`ak-luncher-v*-release-testkey.apk`, verified for `v1 + v2 + v3` signatures down to API 23) alongside `ak-luncher-v*-debug.apk` so downloads install cleanly on Android 6.0 through Android 17 (including Android 11).
+If these secrets are not set, the workflow signs the R8 release APK with Android's local debug key (`ak-luncher-v*-release-testkey.apk`, verified for `v1 + v2 + v3` signatures down to API 21) alongside `ak-luncher-v*-debug.apk` so downloads install cleanly on Android 5.0 through Android 17 (including Android 6 and Android 11).
 
 ## Documentation
 - [Privacy Policy](docs/PRIVACY_POLICY.md)

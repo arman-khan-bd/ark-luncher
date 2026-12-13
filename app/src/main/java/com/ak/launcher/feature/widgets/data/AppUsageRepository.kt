@@ -1,5 +1,6 @@
 package com.ak.launcher.feature.widgets.data
 
+import android.annotation.SuppressLint
 import android.app.AppOpsManager
 import android.app.usage.UsageStatsManager
 import android.content.Context
@@ -50,8 +51,12 @@ class AppUsageRepository @Inject constructor(
     @ApplicationContext private val context: Context,
     private val appLaunchStatDao: AppLaunchStatDao,
 ) {
-    private val usageStatsManager =
+    @SuppressLint("WrongConstant")
+    private val usageStatsManager: UsageStatsManager? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
         context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+    } else {
+        context.getSystemService("usagestats") as? UsageStatsManager
+    }
 
     fun hasUsageAccess(): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false

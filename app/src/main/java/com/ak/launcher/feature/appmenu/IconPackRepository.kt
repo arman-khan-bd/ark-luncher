@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.content.res.XmlResourceParser
+import android.os.Build
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.res.ResourcesCompat
@@ -57,9 +58,10 @@ class IconPackRepository @Inject constructor(
     suspend fun getInstalledIconPacks(): List<IconPackInfo> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val found = linkedMapOf<String, IconPackInfo>()
+        val queryFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PackageManager.MATCH_ALL else 0
         for (action in themeActions) {
             val resolved = runCatching {
-                pm.queryIntentActivities(Intent(action), PackageManager.MATCH_ALL)
+                pm.queryIntentActivities(Intent(action), queryFlags)
             }.getOrDefault(emptyList())
             for (info in resolved) {
                 val pkg = info.activityInfo.packageName

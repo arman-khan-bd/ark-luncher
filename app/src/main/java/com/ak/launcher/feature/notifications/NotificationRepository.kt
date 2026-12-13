@@ -170,7 +170,12 @@ class NotificationRepository @Inject constructor(
     }
 
     fun openNotificationListenerSettings() {
-        val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+        val action = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP_MR1) {
+            Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+        } else {
+            "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"
+        }
+        val intent = Intent(action).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }

@@ -127,8 +127,8 @@ jobs:
           fi
 
           for apk in dist/*.apk; do
-            echo "=== Verifying APK signatures & minSdk=23 for $apk ==="
-            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --min-sdk-version 23 "$apk"
+            echo "=== Verifying APK signatures & minSdk=21 for $apk ==="
+            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --min-sdk-version 21 "$apk"
           done
           ls -lh dist/
 
@@ -145,7 +145,7 @@ jobs:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
           name: ak luncher ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
           body: |
-            - Supports **Android 6.0 (API 23) through Android 17 (API 37)**, including **Android 11**.
+            - Supports **Android 5.0 (API 21) through Android 17 (API 37)**, including **Android 6 and Android 11**.
             - Signed with APK Signature Schemes **v1 + v2 + v3** for broad compatibility across legacy and modern devices.
             - `*-release-testkey.apk` (when repository upload secrets are not configured) is R8-optimized and directly installable for testing/sideloading.
           generate_release_notes: true

@@ -195,8 +195,13 @@ fun WidgetsScreen(
                         onMediaNext = viewModel::mediaNext,
                         onOpenMediaListenerSettings = {
                             runCatching {
+                                val action = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP_MR1) {
+                                    Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+                                } else {
+                                    "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"
+                                }
                                 context.startActivity(
-                                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                                    Intent(action).apply {
                                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                     },
                                 )

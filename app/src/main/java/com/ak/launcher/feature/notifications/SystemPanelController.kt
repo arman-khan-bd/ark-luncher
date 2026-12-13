@@ -7,7 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -36,9 +38,12 @@ class SystemPanelController @Inject constructor(
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     fun readSnapshot(): SystemControlsSnapshot {
-        val dndAccess = notificationManager?.isNotificationPolicyAccessGranted == true
-        val dndOn = notificationManager?.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
-        val canWrite = Settings.System.canWrite(context)
+        val (dndAccess, dndOn) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Api23Controls.readDnd(notificationManager)
+        } else {
+            false to false
+        }
+        val canWrite = canWriteSystemSettingsCompat()
         val autoRotate = Settings.System.getInt(
             context.contentResolver,
             Settings.System.ACCELEROMETER_ROTATION,
@@ -70,8 +75,9 @@ class SystemPanelController @Inject constructor(
             }
         }
         val filter = IntentFilter().apply {
-            addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
-            addAction(NotificationManager.ACTION_NOTIFICATION_POLICY_ACCESS_GRANTED_CHANGED)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Api23Controls.addDndFilterActions(this)
+            }
             addAction("android.media.VOLUME_CHANGED_ACTION")
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
@@ -86,24 +92,20 @@ class SystemPanelController @Inject constructor(
      * Returns true if toggled directly, false if user settings was opened.
      */
     fun toggleDnd(): Boolean {
-        val nm = notificationManager ?: return false
-        if (!nm.isNotificationPolicyAccessGranted) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             openDndPolicySettings()
             return false
         }
-        val next = if (nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL) {
-            NotificationManager.INTERRUPTION_FILTER_PRIORITY
-        } else {
-            NotificationManager.INTERRUPTION_FILTER_ALL
-        }
-        return runCatching {
-            nm.setInterruptionFilter(next)
-            true
-        }.getOrDefault(false)
+        val nm = notificationManager ?: return false
+        return Api23Controls.toggleDnd(nm, onNeedPolicyAccess = ::openDndPolicySettings)
     }
 
     fun openDndPolicySettings() {
-        val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Api23Controls.policySettingsIntent()
+        } else {
+            Intent(Settings.ACTION_SOUND_SETTINGS)
+        }.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
@@ -113,7 +115,7 @@ class SystemPanelController @Inject constructor(
      * Toggles system Auto-Rotation if WRITE_SETTINGS is granted; otherwise opens Write Settings page.
      */
     fun toggleAutoRotate(): Boolean {
-        if (!Settings.System.canWrite(context)) {
+        if (!canWriteSystemSettingsCompat()) {
             openWriteSettingsPermission()
             return false
         }
@@ -130,7 +132,7 @@ class SystemPanelController @Inject constructor(
     }
 
     fun setSystemBrightness(fraction: Float): Boolean {
-        if (!Settings.System.canWrite(context)) return false
+        if (!canWriteSystemSettingsCompat()) return false
         val value = (fraction.coerceIn(0.02f, 1f) * 255f).roundToInt().coerceIn(5, 255)
         return runCatching {
             Settings.System.putInt(
@@ -144,13 +146,23 @@ class SystemPanelController @Inject constructor(
     }
 
     fun openWriteSettingsPermission() {
-        val intent = Intent(
-            Settings.ACTION_MANAGE_WRITE_SETTINGS,
-            Uri.parse("package:${context.packageName}"),
-        ).apply {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Api23Controls.writeSettingsIntent(context.packageName)
+        } else {
+            Intent(Settings.ACTION_DISPLAY_SETTINGS)
+        }.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+    }
+
+    private fun canWriteSystemSettingsCompat(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Api23Controls.canWrite(context)
+        } else {
+            // Granted at install time on Android 5.0/5.1 (API 21-22) via manifest permission
+            true
+        }
     }
 
     fun setMusicVolume(fraction: Float) {
@@ -160,5 +172,44 @@ class SystemPanelController @Inject constructor(
         runCatching {
             am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.M)
+    private object Api23Controls {
+        fun readDnd(nm: NotificationManager?): Pair<Boolean, Boolean> {
+            val access = nm?.isNotificationPolicyAccessGranted == true
+            val on = nm?.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL
+            return access to on
+        }
+
+        fun addDndFilterActions(filter: IntentFilter) {
+            filter.addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+            filter.addAction(NotificationManager.ACTION_NOTIFICATION_POLICY_ACCESS_GRANTED_CHANGED)
+        }
+
+        fun toggleDnd(nm: NotificationManager, onNeedPolicyAccess: () -> Unit): Boolean {
+            if (!nm.isNotificationPolicyAccessGranted) {
+                onNeedPolicyAccess()
+                return false
+            }
+            val next = if (nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL) {
+                NotificationManager.INTERRUPTION_FILTER_PRIORITY
+            } else {
+                NotificationManager.INTERRUPTION_FILTER_ALL
+            }
+            return runCatching {
+                nm.setInterruptionFilter(next)
+                true
+            }.getOrDefault(false)
+        }
+
+        fun policySettingsIntent(): Intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+
+        fun canWrite(context: Context): Boolean = Settings.System.canWrite(context)
+
+        fun writeSettingsIntent(packageName: String): Intent = Intent(
+            Settings.ACTION_MANAGE_WRITE_SETTINGS,
+            Uri.parse("package:$packageName"),
+        )
     }
 }

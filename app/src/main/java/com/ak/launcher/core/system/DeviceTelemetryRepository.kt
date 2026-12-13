@@ -13,6 +13,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Calendar
@@ -91,13 +92,19 @@ class DeviceTelemetryRepository @Inject constructor(
     private val networkFlow: Flow<String> = callbackFlow {
         fun currentTransport(): String {
             val cm = connectivityManager ?: return "UNAVAILABLE"
-            val network = cm.activeNetwork ?: return "OFFLINE"
-            val caps = cm.getNetworkCapabilities(network) ?: return "OFFLINE"
-            return when {
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELLULAR"
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ETHERNET"
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                return NetworkApi23.readTransport(cm)
+            }
+            @Suppress("DEPRECATION")
+            val info = runCatching { cm.activeNetworkInfo }.getOrNull() ?: return "OFFLINE"
+            @Suppress("DEPRECATION")
+            if (!info.isConnected) return "OFFLINE"
+            @Suppress("DEPRECATION")
+            return when (info.type) {
+                ConnectivityManager.TYPE_WIFI -> "WIFI"
+                ConnectivityManager.TYPE_MOBILE -> "CELLULAR"
+                ConnectivityManager.TYPE_ETHERNET -> "ETHERNET"
+                ConnectivityManager.TYPE_VPN -> "VPN"
                 else -> "ONLINE"
             }
         }
@@ -202,6 +209,21 @@ class DeviceTelemetryRepository @Inject constructor(
             "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
             "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
         )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.M)
+    private object NetworkApi23 {
+        fun readTransport(cm: ConnectivityManager): String {
+            val network = cm.activeNetwork ?: return "OFFLINE"
+            val caps = cm.getNetworkCapabilities(network) ?: return "OFFLINE"
+            return when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "CELLULAR"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ETHERNET"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+                else -> "ONLINE"
+            }
+        }
     }
 
     private data class StorageSnapshot(
