@@ -73,6 +73,8 @@ data class HomeUiState(
     val mutedNotificationPackages: Set<String> = emptySet(),
     val notificationSummary: NotificationShadeSummary = NotificationShadeSummary(0, 0, 0, 0),
     val systemControls: SystemControlsSnapshot = SystemControlsSnapshot(),
+    val activeQsTiles: List<com.ak.launcher.feature.notifications.QsTileId> =
+        com.ak.launcher.feature.notifications.QsTileSpecRegistry.DEFAULT_ACTIVE_TILES,
     val panelMediaState: MediaControlState = MediaControlState(),
     val pages: List<List<HomeTileEntity>> = listOf(emptyList(), emptyList()),
     val currentPage: Int = 0,

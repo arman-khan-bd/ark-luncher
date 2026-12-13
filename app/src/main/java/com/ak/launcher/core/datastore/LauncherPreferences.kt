@@ -43,6 +43,7 @@ data class LauncherPreferences(
     val notificationPanelShowSliders: Boolean = true,
     val globalShadeOverlayEnabled: Boolean = true,
     val shadeTriggerHeightDp: Int = 28,
+    val qsTileOrderSerialized: String = "",
     val weatherLat: Double? = null,
     val weatherLon: Double? = null,
     val weatherCityLabel: String? = null,

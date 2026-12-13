@@ -64,6 +64,7 @@ class PreferencesManager @Inject constructor(
         val NOTIF_PANEL_SLIDERS = booleanPreferencesKey("notif_panel_sliders")
         val GLOBAL_SHADE_OVERLAY = booleanPreferencesKey("global_shade_overlay_enabled")
         val SHADE_TRIGGER_HEIGHT_DP = intPreferencesKey("shade_trigger_height_dp")
+        val QS_TILE_ORDER = stringPreferencesKey("qs_tile_order")
         val WEATHER_LAT = doublePreferencesKey("weather_lat")
         val WEATHER_LON = doublePreferencesKey("weather_lon")
         val WEATHER_CITY = stringPreferencesKey("weather_city")
@@ -110,6 +111,7 @@ class PreferencesManager @Inject constructor(
                 notificationPanelShowSliders = prefs[Keys.NOTIF_PANEL_SLIDERS] ?: true,
                 globalShadeOverlayEnabled = prefs[Keys.GLOBAL_SHADE_OVERLAY] ?: true,
                 shadeTriggerHeightDp = (prefs[Keys.SHADE_TRIGGER_HEIGHT_DP] ?: 28).coerceIn(18, 48),
+                qsTileOrderSerialized = prefs[Keys.QS_TILE_ORDER].orEmpty(),
                 weatherLat = prefs[Keys.WEATHER_LAT],
                 weatherLon = prefs[Keys.WEATHER_LON],
                 weatherCityLabel = prefs[Keys.WEATHER_CITY],
@@ -144,6 +146,7 @@ class PreferencesManager @Inject constructor(
     suspend fun setNotificationPanelShowSliders(show: Boolean) = update(Keys.NOTIF_PANEL_SLIDERS, show)
     suspend fun setGlobalShadeOverlayEnabled(enabled: Boolean) = update(Keys.GLOBAL_SHADE_OVERLAY, enabled)
     suspend fun setShadeTriggerHeightDp(dp: Int) = update(Keys.SHADE_TRIGGER_HEIGHT_DP, dp.coerceIn(18, 48))
+    suspend fun setQsTileOrderSerialized(serialized: String) = update(Keys.QS_TILE_ORDER, serialized)
 
     suspend fun setSelectedIconPack(packageName: String?) {
         dataStore.edit {
@@ -216,6 +219,7 @@ class PreferencesManager @Inject constructor(
             it[Keys.NOTIF_PANEL_SLIDERS] = prefs.notificationPanelShowSliders
             it[Keys.GLOBAL_SHADE_OVERLAY] = prefs.globalShadeOverlayEnabled
             it[Keys.SHADE_TRIGGER_HEIGHT_DP] = prefs.shadeTriggerHeightDp
+            it[Keys.QS_TILE_ORDER] = prefs.qsTileOrderSerialized
             if (prefs.weatherLat != null && prefs.weatherLon != null) {
                 it[Keys.WEATHER_LAT] = prefs.weatherLat
                 it[Keys.WEATHER_LON] = prefs.weatherLon

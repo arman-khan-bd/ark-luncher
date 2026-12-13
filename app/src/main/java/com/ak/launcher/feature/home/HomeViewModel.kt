@@ -44,6 +44,9 @@ import com.ak.launcher.feature.notifications.NotificationFilterTab
 import com.ak.launcher.feature.notifications.NotificationRepository
 import com.ak.launcher.feature.notifications.NotificationShadeLogic
 import com.ak.launcher.feature.notifications.NotificationShadeSummary
+import com.ak.launcher.feature.notifications.QsDispatchOutcome
+import com.ak.launcher.feature.notifications.QsTileId
+import com.ak.launcher.feature.notifications.QsTileSpecRegistry
 import com.ak.launcher.feature.notifications.SnoozedNotificationModel
 import com.ak.launcher.feature.notifications.SystemControlsSnapshot
 import com.ak.launcher.feature.notifications.SystemPanelController
@@ -567,6 +570,7 @@ class HomeViewModel @Inject constructor(
             mutedNotificationPackages = panel.mutedPackages,
             notificationSummary = panel.summary,
             systemControls = panel.controls,
+            activeQsTiles = QsTileSpecRegistry.parseTileIds(prefs.qsTileOrderSerialized),
             panelMediaState = panel.mediaState,
             pages = pages,
             currentPage = layout.page.coerceIn(0, pages.lastIndex),
@@ -764,53 +768,77 @@ class HomeViewModel @Inject constructor(
         showSystemLogPanel.value = false
     }
 
-    fun togglePanelTorch() {
-        actionController.toggleTorch()
+    fun onQsTileTap(tile: QsTileId) {
+        viewModelScope.launch {
+            val outcome = systemPanelController.executeQsTileTap(
+                tile = tile,
+                onShadeHiddenForGlobalAction = { showSystemLogPanel.value = false },
+            )
+            when (outcome) {
+                QsDispatchOutcome.UPDATED_LOCALLY -> {
+                    manualControlsOverride.value = systemPanelController.readSnapshot()
+                }
+                QsDispatchOutcome.OPENED_EXTERNAL_PAGE -> {
+                    showSystemLogPanel.value = false
+                }
+                QsDispatchOutcome.CLOSE_SHADE_AND_WAIT -> Unit
+            }
+        }
     }
 
-    fun togglePanelDnd() {
-        systemPanelController.toggleDnd()
-        manualControlsOverride.value = systemPanelController.readSnapshot()
+    fun onQsTileLongPress(tile: QsTileId) {
+        showSystemLogPanel.value = false
+        systemPanelController.openQsTileSettings(tile)
     }
 
-    fun togglePanelRotation() {
-        systemPanelController.toggleAutoRotate()
-        manualControlsOverride.value = systemPanelController.readSnapshot()
+    fun moveQsTile(tile: QsTileId, delta: Int) {
+        viewModelScope.launch {
+            val next = QsTileSpecRegistry.moveTile(uiState.value.activeQsTiles, tile, delta)
+            preferencesManager.setQsTileOrderSerialized(QsTileSpecRegistry.serializeTileIds(next))
+        }
     }
 
-    fun openPanelWifi() {
-        actionController.openWifiPanel()
+    fun addQsTile(tile: QsTileId) {
+        viewModelScope.launch {
+            val next = QsTileSpecRegistry.addTile(uiState.value.activeQsTiles, tile)
+            preferencesManager.setQsTileOrderSerialized(QsTileSpecRegistry.serializeTileIds(next))
+        }
     }
 
-    fun openPanelBluetooth() {
-        actionController.openBluetoothPanel()
+    fun removeQsTile(tile: QsTileId) {
+        viewModelScope.launch {
+            val next = QsTileSpecRegistry.removeTile(uiState.value.activeQsTiles, tile)
+            preferencesManager.setQsTileOrderSerialized(QsTileSpecRegistry.serializeTileIds(next))
+        }
     }
 
-    fun openPanelMobileData() {
-        systemPanelController.openMobileDataSettings()
+    fun resetQsTiles() {
+        viewModelScope.launch {
+            preferencesManager.setQsTileOrderSerialized("")
+        }
     }
 
-    fun openPanelLocation() {
-        systemPanelController.openLocationSettings()
+    fun requestOrOpenShizuku() {
+        systemPanelController.requestOrOpenShizuku()
     }
 
-    fun openPanelBatterySaver() {
-        systemPanelController.openBatterySaverSettings()
+    fun openBrightnessSettings() {
+        showSystemLogPanel.value = false
+        systemPanelController.openDisplaySettings()
     }
 
-    fun openPanelAirplaneMode() {
-        systemPanelController.openAirplaneSettings()
-    }
-
-    fun openPanelHotspot() {
-        systemPanelController.openHotspotSettings()
+    fun openVolumeSettings() {
+        showSystemLogPanel.value = false
+        systemPanelController.openVolumeOrSoundSettings()
     }
 
     fun openPanelSystemSettings() {
+        showSystemLogPanel.value = false
         systemPanelController.openSystemSettings()
     }
 
     fun openPanelSystemQsShade() {
+        showSystemLogPanel.value = false
         if (!systemPanelController.openSystemQuickSettingsShade()) {
             systemPanelController.openSystemSettings()
         }
@@ -818,11 +846,6 @@ class HomeViewModel @Inject constructor(
 
     fun togglePanelAutoBrightness() {
         systemPanelController.toggleAutoBrightness()
-        manualControlsOverride.value = systemPanelController.readSnapshot()
-    }
-
-    fun cyclePanelRingerMode() {
-        systemPanelController.cycleRingerMode()
         manualControlsOverride.value = systemPanelController.readSnapshot()
     }
 

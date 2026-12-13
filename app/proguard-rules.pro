@@ -10,6 +10,13 @@
 -keep class com.ak.launcher.feature.notifications.AkNotificationListener { *; }
 -keep class com.ak.launcher.core.system.AkAccessibilityService { *; }
 -keep class com.ak.launcher.core.system.BootCompletedReceiver { *; }
+-keep class com.ak.launcher.core.system.AkShizukuProvider { *; }
+
+# Keep optional Shizuku AIDL stubs & Parcelable BinderContainer intact when minifying
+-keep class rikka.shizuku.** { *; }
+-keep class moe.shizuku.** { *; }
+-dontwarn rikka.sui.**
+-dontwarn org.lsposed.hiddenapibypass.**
 
 # Keep Hilt EntryPoints accessed from Services and BroadcastReceivers
 -keep @dagger.hilt.EntryPoint interface * { *; }

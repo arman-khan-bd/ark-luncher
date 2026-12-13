@@ -2,10 +2,12 @@ package com.ak.launcher.feature.notifications
 
 import android.app.Activity
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -36,28 +38,38 @@ import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AirplanemodeActive
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Brightness6
+import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DoNotDisturbOn
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FlashlightOn
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Nfc
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.SkipNext
@@ -85,9 +97,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -130,6 +144,7 @@ fun NotificationPanelSheet(
     summary: NotificationShadeSummary,
     torchEnabled: Boolean,
     controlsSnapshot: SystemControlsSnapshot,
+    activeQsTiles: List<QsTileId> = QsTileSpecRegistry.DEFAULT_ACTIVE_TILES,
     mediaState: MediaControlState,
     showSliders: Boolean = true,
     globalOverlayConnected: Boolean = false,
@@ -138,23 +153,21 @@ fun NotificationPanelSheet(
     onReleaseShadeVertical: (() -> Unit)? = null,
     onOpenShadeSetup: () -> Unit = {},
     onOpenSystemPanel: () -> Unit = {},
-    onToggleTorch: () -> Unit,
-    onToggleDnd: () -> Unit,
-    onToggleRotation: () -> Unit,
-    onCycleRingerMode: () -> Unit,
+    onQsTileTap: (QsTileId) -> Unit,
+    onQsTileLongPress: (QsTileId) -> Unit,
+    onMoveQsTile: (QsTileId, Int) -> Unit = { _, _ -> },
+    onAddQsTile: (QsTileId) -> Unit = {},
+    onRemoveQsTile: (QsTileId) -> Unit = {},
+    onResetQsTiles: () -> Unit = {},
+    onRequestOrOpenShizuku: () -> Unit = {},
     onToggleAutoBrightness: () -> Unit,
-    onOpenWifi: () -> Unit,
-    onOpenBluetooth: () -> Unit,
-    onOpenMobileData: () -> Unit,
-    onOpenLocation: () -> Unit,
-    onOpenBatterySaver: () -> Unit,
-    onOpenAirplaneMode: () -> Unit,
-    onOpenHotspot: () -> Unit,
     onOpenSystemSettings: () -> Unit,
     onOpenSystemQsShade: () -> Unit,
     onBrightnessChange: (Float) -> Unit,
+    onBrightnessLongPress: () -> Unit = {},
     onGrantWriteSettings: () -> Unit,
     onVolumeChange: (Float) -> Unit,
+    onVolumeLongPress: () -> Unit = {},
     onRingVolumeChange: (Float) -> Unit,
     onNotificationVolumeChange: (Float) -> Unit,
     onAlarmVolumeChange: (Float) -> Unit,
@@ -187,6 +200,7 @@ fun NotificationPanelSheet(
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.US) }
 
     var qsExpanded by remember { mutableStateOf(false) }
+    var qsEditMode by remember { mutableStateOf(false) }
     var audioMixerExpanded by remember { mutableStateOf(false) }
     var silentSectionExpanded by remember { mutableStateOf(false) }
     var snoozedSectionExpanded by remember { mutableStateOf(false) }
@@ -215,7 +229,7 @@ fun NotificationPanelSheet(
             onTrailingAction = onClose,
         )
 
-        // System status header strip + QS / OS Panel / Shade Setup shortcuts
+        // System status header strip + QS / Edit QS / OS Panel / Shade Setup shortcuts
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -245,7 +259,19 @@ fun NotificationPanelSheet(
                     label = if (qsExpanded) "COMPACT" else "ALL QS",
                     active = qsExpanded,
                     icon = if (qsExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                    onClick = { qsExpanded = !qsExpanded },
+                    onClick = {
+                        qsExpanded = !qsExpanded
+                        if (!qsExpanded) qsEditMode = false
+                    },
+                )
+                SmallHudBadge(
+                    label = if (qsEditMode) "DONE QS" else "EDIT QS",
+                    active = qsEditMode,
+                    icon = Icons.Outlined.Edit,
+                    onClick = {
+                        qsEditMode = !qsEditMode
+                        if (qsEditMode) qsExpanded = true
+                    },
                 )
                 SmallHudBadge(
                     label = "SYS PANEL",
@@ -283,20 +309,18 @@ fun NotificationPanelSheet(
             item(key = "qs_tiles") {
                 QuickSettingsTileSection(
                     expanded = qsExpanded,
+                    editMode = qsEditMode,
                     torchEnabled = torchEnabled,
                     controls = controlsSnapshot,
-                    onToggleTorch = onToggleTorch,
-                    onToggleDnd = onToggleDnd,
-                    onToggleRotation = onToggleRotation,
-                    onCycleRingerMode = onCycleRingerMode,
-                    onOpenWifi = onOpenWifi,
-                    onOpenBluetooth = onOpenBluetooth,
-                    onOpenMobileData = onOpenMobileData,
-                    onOpenLocation = onOpenLocation,
-                    onOpenBatterySaver = onOpenBatterySaver,
-                    onOpenAirplaneMode = onOpenAirplaneMode,
-                    onOpenHotspot = onOpenHotspot,
-                    onOpenSystemSettings = onOpenSystemSettings,
+                    activeTileIds = activeQsTiles,
+                    onTileTap = onQsTileTap,
+                    onTileLongPress = onQsTileLongPress,
+                    onMoveTile = onMoveQsTile,
+                    onAddTile = onAddQsTile,
+                    onRemoveTile = onRemoveQsTile,
+                    onResetTiles = onResetQsTiles,
+                    onDoneEdit = { qsEditMode = false },
+                    onRequestOrOpenShizuku = onRequestOrOpenShizuku,
                 )
             }
 
@@ -327,6 +351,7 @@ fun NotificationPanelSheet(
                                         onGrantWriteSettings()
                                     }
                                 },
+                                onHeaderLongClick = onBrightnessLongPress,
                                 onValueChange = { next ->
                                     activity?.window?.let { win ->
                                         val params = win.attributes
@@ -345,6 +370,7 @@ fun NotificationPanelSheet(
                                 secondaryTag = if (audioMixerExpanded) "MIXER ▴" else "MIXER ▾",
                                 secondaryActive = audioMixerExpanded,
                                 onSecondaryTagClick = { audioMixerExpanded = !audioMixerExpanded },
+                                onHeaderLongClick = onVolumeLongPress,
                                 onValueChange = onVolumeChange,
                             )
 
@@ -358,6 +384,7 @@ fun NotificationPanelSheet(
                                     },
                                     value = controlsSnapshot.ringVolumeFraction,
                                     trailingTag = "${(controlsSnapshot.ringVolumeFraction * 100).roundToInt()}%",
+                                    onHeaderLongClick = onVolumeLongPress,
                                     onValueChange = onRingVolumeChange,
                                 )
                                 BarSliderRow(
@@ -365,6 +392,7 @@ fun NotificationPanelSheet(
                                     icon = Icons.Outlined.Notifications,
                                     value = controlsSnapshot.notificationVolumeFraction,
                                     trailingTag = "${(controlsSnapshot.notificationVolumeFraction * 100).roundToInt()}%",
+                                    onHeaderLongClick = onVolumeLongPress,
                                     onValueChange = onNotificationVolumeChange,
                                 )
                                 BarSliderRow(
@@ -372,6 +400,7 @@ fun NotificationPanelSheet(
                                     icon = Icons.Outlined.Alarm,
                                     value = controlsSnapshot.alarmVolumeFraction,
                                     trailingTag = "${(controlsSnapshot.alarmVolumeFraction * 100).roundToInt()}%",
+                                    onHeaderLongClick = onVolumeLongPress,
                                     onValueChange = onAlarmVolumeChange,
                                 )
                             }
@@ -964,72 +993,374 @@ private fun NotificationHistoryCard(
     }
 }
 
-private data class QsTileSpec(
+private data class QsTileUiModel(
+    val id: QsTileId,
     val label: String,
     val icon: ImageVector,
     val active: Boolean,
     val risky: Boolean = false,
-    val onClick: () -> Unit,
+    val subTag: String? = null,
 )
 
-@Composable
-private fun QuickSettingsTileSection(
-    expanded: Boolean,
+private fun buildQsTileUiModel(
+    id: QsTileId,
     torchEnabled: Boolean,
     controls: SystemControlsSnapshot,
-    onToggleTorch: () -> Unit,
-    onToggleDnd: () -> Unit,
-    onToggleRotation: () -> Unit,
-    onCycleRingerMode: () -> Unit,
-    onOpenWifi: () -> Unit,
-    onOpenBluetooth: () -> Unit,
-    onOpenMobileData: () -> Unit,
-    onOpenLocation: () -> Unit,
-    onOpenBatterySaver: () -> Unit,
-    onOpenAirplaneMode: () -> Unit,
-    onOpenHotspot: () -> Unit,
-    onOpenSystemSettings: () -> Unit,
-) {
+): QsTileUiModel {
+    val shizukuReady = controls.shizukuStatus == ShizukuStatus.READY
     val ringerIcon = when (controls.ringerMode) {
         AkRingerMode.NORMAL -> Icons.AutoMirrored.Outlined.VolumeUp
         AkRingerMode.VIBRATE -> Icons.Outlined.Vibration
         AkRingerMode.SILENT -> Icons.AutoMirrored.Outlined.VolumeOff
     }
+    return when (id) {
+        QsTileId.WIFI -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.Wifi,
+            active = controls.wifiEnabled,
+            subTag = if (shizukuReady) "SHZ" else null,
+        )
+        QsTileId.BLUETOOTH -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.Bluetooth,
+            active = controls.bluetoothEnabled,
+            subTag = if (shizukuReady) "SHZ" else null,
+        )
+        QsTileId.TORCH -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.FlashlightOn,
+            active = torchEnabled,
+        )
+        QsTileId.DND -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.DoNotDisturbOn,
+            active = controls.dndEnabled,
+        )
+        QsTileId.RINGER -> QsTileUiModel(
+            id = id,
+            label = controls.ringerMode.label,
+            icon = ringerIcon,
+            active = controls.ringerMode != AkRingerMode.NORMAL,
+        )
+        QsTileId.MOBILE_DATA -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.SignalCellularAlt,
+            active = controls.mobileDataEnabled,
+            subTag = if (shizukuReady) "SHZ" else null,
+        )
+        QsTileId.ROTATE -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.ScreenRotation,
+            active = controls.autoRotateEnabled,
+        )
+        QsTileId.AUTO_BRIGHTNESS -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.BrightnessAuto,
+            active = controls.autoBrightnessEnabled,
+        )
+        QsTileId.DARK_MODE -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.DarkMode,
+            active = controls.darkModeEnabled,
+            subTag = if (shizukuReady) "SHZ" else null,
+        )
+        QsTileId.LOCATION -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.LocationOn,
+            active = controls.locationEnabled,
+            subTag = if (shizukuReady) "SHZ" else null,
+        )
+        QsTileId.HOTSPOT -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.WifiTethering,
+            active = controls.hotspotEnabled,
+            subTag = if (shizukuReady) "SHZ" else null,
+        )
+        QsTileId.NFC -> QsTileUiModel(
+            id = id,
+            label = if (controls.nfcSupported) id.label else "No NFC",
+            icon = Icons.Outlined.Nfc,
+            active = controls.nfcEnabled,
+            subTag = when {
+                !controls.nfcSupported -> "N/A"
+                shizukuReady -> "SHZ"
+                else -> null
+            },
+        )
+        QsTileId.BATTERY_SAVER -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.BatterySaver,
+            active = controls.batterySaverEnabled,
+            subTag = if (shizukuReady) "SHZ" else null,
+        )
+        QsTileId.AIRPLANE -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.AirplanemodeActive,
+            active = controls.airplaneModeEnabled,
+            risky = controls.airplaneModeEnabled,
+            subTag = if (shizukuReady) "SHZ" else null,
+        )
+        QsTileId.SCREENSHOT -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.Screenshot,
+            active = false,
+            subTag = if (controls.screenshotSupported && (controls.accessibilityReady || shizukuReady)) null else "ACC",
+        )
+        QsTileId.LOCK -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.Lock,
+            active = false,
+            risky = true,
+            subTag = if (controls.lockSupported && (controls.accessibilityReady || shizukuReady)) null else "ACC",
+        )
+        QsTileId.POWER -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.PowerSettingsNew,
+            active = false,
+            risky = true,
+            subTag = if (controls.accessibilityReady) null else "ACC",
+        )
+        QsTileId.SETTINGS -> QsTileUiModel(
+            id = id,
+            label = id.label,
+            icon = Icons.Outlined.Settings,
+            active = false,
+        )
+    }
+}
 
-    val allTiles = listOf(
-        QsTileSpec("Wi-Fi", Icons.Outlined.Wifi, active = controls.wifiEnabled, onClick = onOpenWifi),
-        QsTileSpec("BT", Icons.Outlined.Bluetooth, active = controls.bluetoothEnabled, onClick = onOpenBluetooth),
-        QsTileSpec("Torch", Icons.Outlined.FlashlightOn, active = torchEnabled, onClick = onToggleTorch),
-        QsTileSpec("DND", Icons.Outlined.DoNotDisturbOn, active = controls.dndEnabled, onClick = onToggleDnd),
-        QsTileSpec(controls.ringerMode.label, ringerIcon, active = controls.ringerMode != AkRingerMode.NORMAL, onClick = onCycleRingerMode),
-        QsTileSpec("Data", Icons.Outlined.SignalCellularAlt, active = controls.mobileDataEnabled, onClick = onOpenMobileData),
-        QsTileSpec("Rotate", Icons.Outlined.ScreenRotation, active = controls.autoRotateEnabled, onClick = onToggleRotation),
-        QsTileSpec("Location", Icons.Outlined.LocationOn, active = controls.locationEnabled, onClick = onOpenLocation),
-        QsTileSpec("Bat Save", Icons.Outlined.BatterySaver, active = controls.batterySaverEnabled, onClick = onOpenBatterySaver),
-        QsTileSpec("Airplane", Icons.Outlined.AirplanemodeActive, active = controls.airplaneModeEnabled, risky = controls.airplaneModeEnabled, onClick = onOpenAirplaneMode),
-        QsTileSpec("Hotspot", Icons.Outlined.WifiTethering, active = false, onClick = onOpenHotspot),
-        QsTileSpec("Settings", Icons.Outlined.Settings, active = false, onClick = onOpenSystemSettings),
-    )
+@Composable
+private fun QuickSettingsTileSection(
+    expanded: Boolean,
+    editMode: Boolean,
+    torchEnabled: Boolean,
+    controls: SystemControlsSnapshot,
+    activeTileIds: List<QsTileId>,
+    onTileTap: (QsTileId) -> Unit,
+    onTileLongPress: (QsTileId) -> Unit,
+    onMoveTile: (QsTileId, Int) -> Unit,
+    onAddTile: (QsTileId) -> Unit,
+    onRemoveTile: (QsTileId) -> Unit,
+    onResetTiles: () -> Unit,
+    onDoneEdit: () -> Unit,
+    onRequestOrOpenShizuku: () -> Unit,
+) {
+    val styles = LocalAkTextStyles.current
+    val uiTiles = activeTileIds.map { id -> buildQsTileUiModel(id, torchEnabled, controls) }
 
-    if (!expanded) {
-        Row(
+    if (editMode) {
+        val availableToAdd = QsTileSpecRegistry.availableToAdd(activeTileIds)
+        AkFramedPanel(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = 10.dp,
+            active = true,
         ) {
-            allTiles.take(5).forEach { tile ->
-                PanelControlTile(
-                    label = tile.label,
-                    icon = tile.icon,
-                    active = tile.active,
-                    risky = tile.risky,
-                    onClick = tile.onClick,
-                    modifier = Modifier.weight(1f),
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "CUSTOMIZE QS (${uiTiles.size}/${QsTileId.entries.size})",
+                        style = styles.consoleCaption,
+                        color = AkColors.Cyan,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmallHudBadge(
+                            label = "RESET",
+                            active = false,
+                            icon = Icons.Outlined.Refresh,
+                            onClick = onResetTiles,
+                        )
+                        SmallHudBadge(
+                            label = "DONE",
+                            active = true,
+                            onClick = onDoneEdit,
+                        )
+                    }
+                }
+
+                if (uiTiles.isEmpty()) {
+                    Text(
+                        text = "ALL TILES REMOVED // ADD TILES BELOW",
+                        style = styles.consoleCaption.copy(fontSize = 10.sp),
+                        color = AkColors.SoftCyan,
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        uiTiles.forEachIndexed { index, tile ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(0.8.dp, AkColors.LineSubtle, NotchedCornerShape(5.dp, 0.dp, 5.dp, 0.dp))
+                                    .background(AkColors.PanelTranslucent)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        imageVector = tile.icon,
+                                        contentDescription = tile.label,
+                                        tint = if (tile.risky) AkColors.Red else AkColors.Cyan,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = "${index + 1}. ${tile.label}${if (tile.id.supportsShizukuDirect) " [SHZ]" else ""}",
+                                        style = styles.consoleCaption,
+                                        color = AkColors.Text,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (index > 0) {
+                                        SmallHudBadge(
+                                            label = "UP",
+                                            active = false,
+                                            icon = Icons.Outlined.KeyboardArrowUp,
+                                            onClick = { onMoveTile(tile.id, -1) },
+                                        )
+                                    }
+                                    if (index < uiTiles.lastIndex) {
+                                        SmallHudBadge(
+                                            label = "DN",
+                                            active = false,
+                                            icon = Icons.Outlined.KeyboardArrowDown,
+                                            onClick = { onMoveTile(tile.id, 1) },
+                                        )
+                                    }
+                                    SmallHudBadge(
+                                        label = "RM",
+                                        active = false,
+                                        isRisky = true,
+                                        icon = Icons.Outlined.DeleteOutline,
+                                        onClick = { onRemoveTile(tile.id) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (availableToAdd.isNotEmpty()) {
+                    HorizontalDivider(color = AkColors.LineSubtle, thickness = 0.7.dp)
+                    Text(
+                        text = "AVAILABLE TO ADD (${availableToAdd.size})",
+                        style = styles.consoleCaption.copy(fontSize = 10.sp),
+                        color = AkColors.SoftCyan,
+                    )
+                    availableToAdd.chunked(3).forEach { rowIds ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            rowIds.forEach { addId ->
+                                val model = buildQsTileUiModel(addId, torchEnabled, controls)
+                                SmallHudBadge(
+                                    label = "+ ${model.label}",
+                                    active = false,
+                                    icon = Icons.Outlined.Add,
+                                    onClick = { onAddTile(addId) },
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            allTiles.chunked(4).forEach { rowTiles ->
+        return
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (!expanded) {
+            if (uiTiles.isEmpty()) {
+                AkFramedPanel(modifier = Modifier.fillMaxWidth(), contentPadding = 8.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "NO ACTIVE QS TILES",
+                            style = styles.consoleCaption,
+                            color = AkColors.SoftCyan,
+                        )
+                        SmallHudBadge(
+                            label = "RESET",
+                            active = false,
+                            icon = Icons.Outlined.Refresh,
+                            onClick = onResetTiles,
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    uiTiles.take(5).forEach { tile ->
+                        PanelControlTile(
+                            label = tile.label,
+                            icon = tile.icon,
+                            active = tile.active,
+                            risky = tile.risky,
+                            subTag = tile.subTag,
+                            onClick = { onTileTap(tile.id) },
+                            onLongClick = { onTileLongPress(tile.id) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        } else {
+            val shizukuStatus = controls.shizukuStatus
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.7.dp, AkColors.LineSubtle, NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp))
+                    .background(AkColors.PanelTranslucent)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "HOLD ANY TILE/SLIDER FOR SETTINGS",
+                    style = styles.consoleCaption.copy(fontSize = 9.sp),
+                    color = AkColors.SoftCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                SmallHudBadge(
+                    label = shizukuStatus.label,
+                    active = shizukuStatus == ShizukuStatus.READY,
+                    isRisky = shizukuStatus == ShizukuStatus.PERMISSION_REQUIRED,
+                    onClick = onRequestOrOpenShizuku,
+                )
+            }
+
+            uiTiles.chunked(4).forEach { rowTiles ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1040,7 +1371,9 @@ private fun QuickSettingsTileSection(
                             icon = tile.icon,
                             active = tile.active,
                             risky = tile.risky,
-                            onClick = tile.onClick,
+                            subTag = tile.subTag,
+                            onClick = { onTileTap(tile.id) },
+                            onLongClick = { onTileLongPress(tile.id) },
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -1053,50 +1386,72 @@ private fun QuickSettingsTileSection(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PanelControlTile(
     label: String,
     icon: ImageVector,
     active: Boolean,
     risky: Boolean = false,
+    subTag: String? = null,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val styles = LocalAkTextStyles.current
+    val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val highlighted = active || isPressed
     val shape = NotchedCornerShape(topStartCut = 7.dp, bottomEndCut = 7.dp)
     val accentColor = if (risky) AkColors.Red else AkColors.Cyan
 
-    Column(
+    Box(
         modifier = modifier
             .akActiveGlow(active = highlighted, color = accentColor, cornerCut = 7.dp)
             .clip(shape)
             .background(if (highlighted) AkColors.NavyTranslucent else AkColors.PanelTranslucent, shape)
             .border(1.dp, if (highlighted) accentColor else AkColors.Line, shape)
-            .clickable(
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onClick,
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                },
             )
             .padding(vertical = 8.dp, horizontal = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (highlighted) accentColor else AkColors.SoftCyan,
-            modifier = Modifier.size(18.dp),
-        )
-        Text(
-            text = label,
-            style = styles.consoleCaption.copy(fontSize = 10.sp),
-            color = if (highlighted) accentColor else AkColors.Text,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (!subTag.isNullOrEmpty()) {
+            Text(
+                text = subTag,
+                style = styles.consoleCaption.copy(fontSize = 7.sp),
+                color = if (highlighted) accentColor else AkColors.SoftCyan,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(end = 2.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (highlighted) accentColor else AkColors.SoftCyan,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = label,
+                style = styles.consoleCaption.copy(fontSize = 10.sp),
+                color = if (highlighted) accentColor else AkColors.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -1248,6 +1603,7 @@ private fun SmallHudBadge(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BarSliderRow(
     label: String,
@@ -1257,9 +1613,11 @@ private fun BarSliderRow(
     secondaryTag: String? = null,
     secondaryActive: Boolean = false,
     onSecondaryTagClick: (() -> Unit)? = null,
+    onHeaderLongClick: (() -> Unit)? = null,
     onValueChange: (Float) -> Unit,
 ) {
     val styles = LocalAkTextStyles.current
+    val haptic = LocalHapticFeedback.current
     val clamped = value.coerceIn(0f, 1f)
 
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -1271,6 +1629,17 @@ private fun BarSliderRow(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = if (onHeaderLongClick != null) {
+                    Modifier.combinedClickable(
+                        onClick = {},
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onHeaderLongClick()
+                        },
+                    )
+                } else {
+                    Modifier
+                },
             ) {
                 Icon(
                     imageVector = icon,

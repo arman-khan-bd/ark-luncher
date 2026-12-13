@@ -76,5 +76,13 @@ class AkAccessibilityService : AccessibilityService() {
             val service = instanceRef.get() ?: return false
             return service.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
         }
+
+        fun isScreenshotSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+
+        fun takeScreenshot(): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+            val service = instanceRef.get() ?: return false
+            return service.performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+        }
     }
 }

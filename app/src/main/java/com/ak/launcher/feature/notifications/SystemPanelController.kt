@@ -5,22 +5,34 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.location.LocationManager
 import android.media.AudioManager
 import android.net.Uri
+import android.net.wifi.WifiManager
+import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.ak.launcher.core.system.AkAccessibilityService
+import com.ak.launcher.core.system.DeviceActionController
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlin.math.roundToInt
+
+enum class QsDispatchOutcome {
+    UPDATED_LOCALLY,
+    CLOSE_SHADE_AND_WAIT,
+    OPENED_EXTERNAL_PAGE,
+}
 
 data class SystemControlsSnapshot(
     val wifiEnabled: Boolean = false,
@@ -32,6 +44,10 @@ data class SystemControlsSnapshot(
     val airplaneModeEnabled: Boolean = false,
     val batterySaverEnabled: Boolean = false,
     val locationEnabled: Boolean = false,
+    val hotspotEnabled: Boolean = false,
+    val nfcEnabled: Boolean = false,
+    val nfcSupported: Boolean = false,
+    val darkModeEnabled: Boolean = false,
     val canWriteSystemSettings: Boolean = false,
     val autoBrightnessEnabled: Boolean = false,
     val brightnessFraction: Float = 0.5f,
@@ -40,11 +56,17 @@ data class SystemControlsSnapshot(
     val ringVolumeFraction: Float = 0.5f,
     val notificationVolumeFraction: Float = 0.5f,
     val alarmVolumeFraction: Float = 0.5f,
+    val accessibilityReady: Boolean = false,
+    val screenshotSupported: Boolean = AkAccessibilityService.isScreenshotSupported(),
+    val lockSupported: Boolean = AkAccessibilityService.isLockScreenSupported(),
+    val shizukuStatus: ShizukuStatus = ShizukuStatus.NOT_RUNNING,
 )
 
 @Singleton
 class SystemPanelController @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val actionController: DeviceActionController,
+    private val shizukuBridge: ShizukuBridge,
 ) {
     private val notificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -106,6 +128,15 @@ class SystemPanelController @Inject constructor(
             }.getOrDefault(false)
         }
 
+        val hasNfcFeature = context.packageManager.hasSystemFeature(PackageManager.FEATURE_NFC)
+        val nfcAdapter = if (hasNfcFeature) runCatching { NfcAdapter.getDefaultAdapter(context) }.getOrNull() else null
+        val nfcOn = runCatching { nfcAdapter?.isEnabled == true }.getOrDefault(false)
+
+        val darkModeOn = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+        val hotspotOn = readStickyHotspotState()
+
         val ringerMode = when (audioManager?.ringerMode) {
             AudioManager.RINGER_MODE_VIBRATE -> AkRingerMode.VIBRATE
             AudioManager.RINGER_MODE_SILENT -> AkRingerMode.SILENT
@@ -122,6 +153,10 @@ class SystemPanelController @Inject constructor(
             airplaneModeEnabled = airplaneOn,
             batterySaverEnabled = batterySaverOn,
             locationEnabled = locationOn,
+            hotspotEnabled = hotspotOn,
+            nfcEnabled = nfcOn,
+            nfcSupported = nfcAdapter != null,
+            darkModeEnabled = darkModeOn,
             canWriteSystemSettings = canWrite,
             autoBrightnessEnabled = autoBrightness,
             brightnessFraction = rawBrightness / 255f,
@@ -130,7 +165,18 @@ class SystemPanelController @Inject constructor(
             ringVolumeFraction = streamFraction(AudioManager.STREAM_RING),
             notificationVolumeFraction = streamFraction(AudioManager.STREAM_NOTIFICATION),
             alarmVolumeFraction = streamFraction(AudioManager.STREAM_ALARM),
+            accessibilityReady = AkAccessibilityService.isConnected(),
+            screenshotSupported = AkAccessibilityService.isScreenshotSupported(),
+            lockSupported = AkAccessibilityService.isLockScreenSupported(),
+            shizukuStatus = shizukuBridge.refreshStatus(),
         )
+    }
+
+    private fun readStickyHotspotState(): Boolean {
+        return runCatching {
+            val sticky = context.registerReceiver(null, IntentFilter(ACTION_WIFI_AP_STATE_CHANGED))
+            sticky?.getIntExtra(EXTRA_WIFI_AP_STATE, -1) == WIFI_AP_STATE_ENABLED
+        }.getOrDefault(false)
     }
 
     val snapshotChangesFlow: Flow<SystemControlsSnapshot> = callbackFlow {
@@ -148,6 +194,11 @@ class SystemPanelController @Inject constructor(
             addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             addAction(LocationManager.PROVIDERS_CHANGED_ACTION)
             addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+            addAction(WifiManager.WIFI_STATE_CHANGED_ACTION)
+            addAction("android.bluetooth.adapter.action.STATE_CHANGED")
+            addAction(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
+            addAction(ACTION_WIFI_AP_STATE_CHANGED)
+            addAction(Intent.ACTION_CONFIGURATION_CHANGED)
         }
         ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         trySend(readSnapshot())
@@ -156,6 +207,10 @@ class SystemPanelController @Inject constructor(
         }
     }
 
+    // ---- Direct Controls ----
+
+    fun toggleTorch() = actionController.toggleTorch()
+
     fun toggleDnd(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             openDndPolicySettings()
@@ -163,17 +218,6 @@ class SystemPanelController @Inject constructor(
         }
         val nm = notificationManager ?: return false
         return Api23Controls.toggleDnd(nm, onNeedPolicyAccess = ::openDndPolicySettings)
-    }
-
-    fun openDndPolicySettings() {
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Api23Controls.policySettingsIntent()
-        } else {
-            Intent(Settings.ACTION_SOUND_SETTINGS)
-        }.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(intent) }
     }
 
     fun toggleAutoRotate(): Boolean {
@@ -269,15 +313,139 @@ class SystemPanelController @Inject constructor(
         return curVol.toFloat() / maxVol.toFloat()
     }
 
-    fun openWriteSettingsPermission() {
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Api23Controls.writeSettingsIntent(context.packageName)
-        } else {
-            Intent(Settings.ACTION_DISPLAY_SETTINGS)
-        }.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    suspend fun triggerScreenshot(): Boolean {
+        if (AkAccessibilityService.takeScreenshot()) return true
+        if (shizukuBridge.isReady()) {
+            return shizukuBridge.runShellCommand("input keyevent 120")
         }
-        runCatching { context.startActivity(intent) }
+        return false
+    }
+
+    suspend fun triggerLockScreen(): Boolean {
+        if (AkAccessibilityService.lockScreen()) return true
+        if (shizukuBridge.isReady()) {
+            return shizukuBridge.runShellCommand("input keyevent 26")
+        }
+        return false
+    }
+
+    fun triggerPowerMenu(): Boolean = AkAccessibilityService.openPowerMenu()
+
+    // ---- Optional Shizuku Direct Toggles (return true if switched directly) ----
+
+    suspend fun toggleWifiDirectOrSettings(forceSettings: Boolean = false): Boolean {
+        if (!forceSettings && shizukuBridge.isReady()) {
+            val target = !readSnapshot().wifiEnabled
+            if (shizukuBridge.runShellCommand("svc wifi ${if (target) "enable" else "disable"}")) {
+                return true
+            }
+        }
+        if (forceSettings) openWifiFullSettings() else actionController.openWifiPanel()
+        return false
+    }
+
+    suspend fun toggleMobileDataDirectOrSettings(forceSettings: Boolean = false): Boolean {
+        if (!forceSettings && shizukuBridge.isReady()) {
+            val target = !readSnapshot().mobileDataEnabled
+            if (shizukuBridge.runShellCommand("svc data ${if (target) "enable" else "disable"}")) {
+                return true
+            }
+        }
+        if (forceSettings) openMobileDataFullSettings() else openMobileDataSettings()
+        return false
+    }
+
+    suspend fun toggleBluetoothDirectOrSettings(forceSettings: Boolean = false): Boolean {
+        if (!forceSettings && shizukuBridge.isReady()) {
+            val target = !readSnapshot().bluetoothEnabled
+            val stateWord = if (target) "enable" else "disable"
+            val ok = shizukuBridge.runShellCommand("svc bluetooth $stateWord || cmd bluetooth_manager $stateWord")
+            if (ok) return true
+        }
+        actionController.openBluetoothPanel()
+        return false
+    }
+
+    suspend fun toggleAirplaneDirectOrSettings(forceSettings: Boolean = false): Boolean {
+        if (!forceSettings && shizukuBridge.isReady()) {
+            val target = !readSnapshot().airplaneModeEnabled
+            val cmd = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                "cmd connectivity airplane-mode ${if (target) "enable" else "disable"}"
+            } else {
+                "settings put global airplane_mode_on ${if (target) 1 else 0} && " +
+                    "am broadcast -a android.intent.action.AIRPLANE_MODE --ez state $target"
+            }
+            if (shizukuBridge.runShellCommand(cmd)) return true
+        }
+        openAirplaneSettings()
+        return false
+    }
+
+    suspend fun toggleHotspotDirectOrSettings(forceSettings: Boolean = false): Boolean {
+        if (!forceSettings && shizukuBridge.isReady()) {
+            val cur = readSnapshot().hotspotEnabled
+            val cmd = if (cur) "cmd wifi stop-softap" else "cmd wifi start-softap"
+            if (shizukuBridge.runShellCommand(cmd)) return true
+        }
+        openHotspotSettings()
+        return false
+    }
+
+    suspend fun toggleLocationDirectOrSettings(forceSettings: Boolean = false): Boolean {
+        if (!forceSettings && shizukuBridge.isReady()) {
+            val target = !readSnapshot().locationEnabled
+            val cmd = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                "cmd location set-location-enabled $target"
+            } else {
+                "settings put secure location_mode ${if (target) 3 else 0}"
+            }
+            if (shizukuBridge.runShellCommand(cmd)) return true
+        }
+        openLocationSettings()
+        return false
+    }
+
+    suspend fun toggleNfcDirectOrSettings(forceSettings: Boolean = false): Boolean {
+        if (!forceSettings && shizukuBridge.isReady() && readSnapshot().nfcSupported) {
+            val target = !readSnapshot().nfcEnabled
+            if (shizukuBridge.runShellCommand("svc nfc ${if (target) "enable" else "disable"}")) {
+                return true
+            }
+        }
+        openNfcSettings()
+        return false
+    }
+
+    suspend fun toggleBatterySaverDirectOrSettings(forceSettings: Boolean = false): Boolean {
+        if (!forceSettings && shizukuBridge.isReady()) {
+            val target = !readSnapshot().batterySaverEnabled
+            val num = if (target) 1 else 0
+            val ok = shizukuBridge.runShellCommand("cmd power set-mode $num || settings put global low_power $num")
+            if (ok) return true
+        }
+        openBatterySaverSettings()
+        return false
+    }
+
+    suspend fun toggleDarkModeDirectOrSettings(forceSettings: Boolean = false): Boolean {
+        if (!forceSettings && shizukuBridge.isReady() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val target = !readSnapshot().darkModeEnabled
+            if (shizukuBridge.runShellCommand("cmd uimode night ${if (target) "yes" else "no"}")) {
+                return true
+            }
+        }
+        openDisplaySettings()
+        return false
+    }
+
+    // ---- Settings Openers (Tap fallback + Long-Press Settings) ----
+
+    fun openWifiFullSettings() {
+        startSettingsWithFallback(Intent(Settings.ACTION_WIFI_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+    }
+
+    fun openBluetoothSettings() {
+        startSettingsWithFallback(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), Intent(Settings.ACTION_SETTINGS))
     }
 
     fun openMobileDataSettings() {
@@ -287,6 +455,13 @@ class SystemPanelController @Inject constructor(
             Intent(Settings.ACTION_DATA_ROAMING_SETTINGS)
         }
         startSettingsWithFallback(primary, Intent(Settings.ACTION_WIRELESS_SETTINGS))
+    }
+
+    fun openMobileDataFullSettings() {
+        startSettingsWithFallback(
+            Intent(Settings.ACTION_DATA_ROAMING_SETTINGS),
+            Intent(Settings.ACTION_WIRELESS_SETTINGS),
+        )
     }
 
     fun openLocationSettings() {
@@ -303,6 +478,13 @@ class SystemPanelController @Inject constructor(
         )
     }
 
+    fun openNfcSettings() {
+        startSettingsWithFallback(
+            Intent(Settings.ACTION_NFC_SETTINGS),
+            Intent(Settings.ACTION_WIRELESS_SETTINGS),
+        )
+    }
+
     fun openBatterySaverSettings() {
         val primary = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
             Api22Controls.batterySaverSettingsIntent()
@@ -313,10 +495,58 @@ class SystemPanelController @Inject constructor(
     }
 
     fun openHotspotSettings() {
-        startSettingsWithFallback(
-            Intent(Settings.ACTION_WIRELESS_SETTINGS),
-            Intent(Settings.ACTION_SETTINGS),
+        val tetherIntent = Intent().setClassName(
+            "com.android.settings",
+            "com.android.settings.TetherSettings",
         )
+        startSettingsWithFallback(tetherIntent, Intent(Settings.ACTION_WIRELESS_SETTINGS))
+    }
+
+    fun openDisplaySettings() {
+        startSettingsWithFallback(Intent(Settings.ACTION_DISPLAY_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+    }
+
+    fun openVolumeOrSoundSettings() {
+        val primary = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Api29Controls.volumePanelIntent()
+        } else {
+            Intent(Settings.ACTION_SOUND_SETTINGS)
+        }
+        startSettingsWithFallback(primary, Intent(Settings.ACTION_SOUND_SETTINGS))
+    }
+
+    fun openSoundSettings() {
+        startSettingsWithFallback(Intent(Settings.ACTION_SOUND_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+    }
+
+    fun openSecuritySettings() {
+        startSettingsWithFallback(Intent(Settings.ACTION_SECURITY_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+    }
+
+    fun openAccessibilitySettings() {
+        actionController.openAccessibilitySettings()
+    }
+
+    fun openDndPolicySettings() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Api23Controls.policySettingsIntent()
+        } else {
+            Intent(Settings.ACTION_SOUND_SETTINGS)
+        }.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun openWriteSettingsPermission() {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Api23Controls.writeSettingsIntent(context.packageName)
+        } else {
+            Intent(Settings.ACTION_DISPLAY_SETTINGS)
+        }.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
     }
 
     fun openSystemSettings() {
@@ -325,6 +555,149 @@ class SystemPanelController @Inject constructor(
 
     fun openSystemQuickSettingsShade(): Boolean {
         return AkAccessibilityService.openSystemQuickSettings()
+    }
+
+    fun requestOrOpenShizuku(): Boolean = shizukuBridge.requestPermissionOrOpenManager()
+
+    /**
+     * Executes a Quick Settings tile tap, prioritizing direct hardware/system APIs,
+     * falling back to optional Shizuku commands where permitted, or opening the
+     * matching system settings page / Internet connectivity panel cleanly.
+     */
+    suspend fun executeQsTileTap(
+        tile: QsTileId,
+        onShadeHiddenForGlobalAction: (() -> Unit)? = null,
+    ): QsDispatchOutcome = when (tile) {
+        QsTileId.WIFI -> if (toggleWifiDirectOrSettings()) {
+            delay(120L)
+            QsDispatchOutcome.UPDATED_LOCALLY
+        } else {
+            QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        }
+        QsTileId.BLUETOOTH -> if (toggleBluetoothDirectOrSettings()) {
+            delay(120L)
+            QsDispatchOutcome.UPDATED_LOCALLY
+        } else {
+            QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        }
+        QsTileId.TORCH -> {
+            toggleTorch()
+            QsDispatchOutcome.UPDATED_LOCALLY
+        }
+        QsTileId.DND -> if (toggleDnd()) QsDispatchOutcome.UPDATED_LOCALLY else QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        QsTileId.RINGER -> {
+            cycleRingerMode()
+            QsDispatchOutcome.UPDATED_LOCALLY
+        }
+        QsTileId.MOBILE_DATA -> if (toggleMobileDataDirectOrSettings()) {
+            delay(120L)
+            QsDispatchOutcome.UPDATED_LOCALLY
+        } else {
+            QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        }
+        QsTileId.ROTATE -> if (toggleAutoRotate()) QsDispatchOutcome.UPDATED_LOCALLY else QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        QsTileId.AUTO_BRIGHTNESS -> if (toggleAutoBrightness()) QsDispatchOutcome.UPDATED_LOCALLY else QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        QsTileId.DARK_MODE -> if (toggleDarkModeDirectOrSettings()) {
+            delay(120L)
+            QsDispatchOutcome.UPDATED_LOCALLY
+        } else {
+            QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        }
+        QsTileId.LOCATION -> if (toggleLocationDirectOrSettings()) {
+            delay(120L)
+            QsDispatchOutcome.UPDATED_LOCALLY
+        } else {
+            QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        }
+        QsTileId.HOTSPOT -> if (toggleHotspotDirectOrSettings()) {
+            delay(120L)
+            QsDispatchOutcome.UPDATED_LOCALLY
+        } else {
+            QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        }
+        QsTileId.NFC -> if (toggleNfcDirectOrSettings()) {
+            delay(120L)
+            QsDispatchOutcome.UPDATED_LOCALLY
+        } else {
+            QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        }
+        QsTileId.BATTERY_SAVER -> if (toggleBatterySaverDirectOrSettings()) {
+            delay(120L)
+            QsDispatchOutcome.UPDATED_LOCALLY
+        } else {
+            QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        }
+        QsTileId.AIRPLANE -> if (toggleAirplaneDirectOrSettings()) {
+            delay(120L)
+            QsDispatchOutcome.UPDATED_LOCALLY
+        } else {
+            QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        }
+        QsTileId.SCREENSHOT -> {
+            val canRun = (AkAccessibilityService.isScreenshotSupported() && AkAccessibilityService.isConnected()) ||
+                shizukuBridge.isReady()
+            if (canRun) {
+                onShadeHiddenForGlobalAction?.invoke()
+                delay(120L)
+                triggerScreenshot()
+                QsDispatchOutcome.CLOSE_SHADE_AND_WAIT
+            } else {
+                openAccessibilitySettings()
+                QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+            }
+        }
+        QsTileId.LOCK -> {
+            val canRun = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && AkAccessibilityService.isConnected()) ||
+                shizukuBridge.isReady()
+            if (canRun) {
+                onShadeHiddenForGlobalAction?.invoke()
+                delay(120L)
+                triggerLockScreen()
+                QsDispatchOutcome.CLOSE_SHADE_AND_WAIT
+            } else {
+                openAccessibilitySettings()
+                QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+            }
+        }
+        QsTileId.POWER -> {
+            if (AkAccessibilityService.isConnected()) {
+                onShadeHiddenForGlobalAction?.invoke()
+                delay(120L)
+                triggerPowerMenu()
+                QsDispatchOutcome.CLOSE_SHADE_AND_WAIT
+            } else {
+                openAccessibilitySettings()
+                QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+            }
+        }
+        QsTileId.SETTINGS -> {
+            openSystemSettings()
+            QsDispatchOutcome.OPENED_EXTERNAL_PAGE
+        }
+    }
+
+    /** Opens the relevant Android Settings screen when the user long-presses a QS tile. */
+    fun openQsTileSettings(tile: QsTileId) {
+        when (tile) {
+            QsTileId.WIFI -> openWifiFullSettings()
+            QsTileId.BLUETOOTH -> openBluetoothSettings()
+            QsTileId.TORCH -> openDisplaySettings()
+            QsTileId.DND -> openDndPolicySettings()
+            QsTileId.RINGER -> openSoundSettings()
+            QsTileId.MOBILE_DATA -> openMobileDataFullSettings()
+            QsTileId.ROTATE -> openDisplaySettings()
+            QsTileId.AUTO_BRIGHTNESS -> openDisplaySettings()
+            QsTileId.DARK_MODE -> openDisplaySettings()
+            QsTileId.LOCATION -> openLocationSettings()
+            QsTileId.HOTSPOT -> openHotspotSettings()
+            QsTileId.NFC -> openNfcSettings()
+            QsTileId.BATTERY_SAVER -> openBatterySaverSettings()
+            QsTileId.AIRPLANE -> openAirplaneSettings()
+            QsTileId.SCREENSHOT -> openAccessibilitySettings()
+            QsTileId.LOCK -> openSecuritySettings()
+            QsTileId.POWER -> openAccessibilitySettings()
+            QsTileId.SETTINGS -> openSystemSettings()
+        }
     }
 
     private fun startSettingsWithFallback(primary: Intent, fallback: Intent) {
@@ -401,5 +774,12 @@ class SystemPanelController @Inject constructor(
     @RequiresApi(Build.VERSION_CODES.Q)
     private object Api29Controls {
         fun internetConnectivityPanelIntent(): Intent = Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+        fun volumePanelIntent(): Intent = Intent(Settings.Panel.ACTION_VOLUME)
+    }
+
+    private companion object {
+        const val ACTION_WIFI_AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
+        const val EXTRA_WIFI_AP_STATE = "wifi_state"
+        const val WIFI_AP_STATE_ENABLED = 13
     }
 }

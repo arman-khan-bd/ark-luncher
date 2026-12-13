@@ -9,6 +9,8 @@ import com.ak.launcher.core.datastore.PreferencesManager
 import com.ak.launcher.core.system.AkAccessibilityService
 import com.ak.launcher.core.system.DeviceActionController
 import com.ak.launcher.feature.notifications.NotificationRepository
+import com.ak.launcher.feature.notifications.ShizukuBridge
+import com.ak.launcher.feature.notifications.ShizukuStatus
 import com.ak.launcher.feature.notifications.SystemPanelController
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -26,6 +28,7 @@ data class ShadePermissionState(
     val notificationAccessGranted: Boolean = false,
     val writeSettingsGranted: Boolean = false,
     val dndPolicyGranted: Boolean = false,
+    val shizukuStatus: ShizukuStatus = ShizukuStatus.NOT_INSTALLED,
     val needsRestrictedSettingsStep: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
 )
 
@@ -41,6 +44,7 @@ class SystemShadeSetupViewModel @Inject constructor(
     private val actionController: DeviceActionController,
     private val notificationRepository: NotificationRepository,
     private val systemPanelController: SystemPanelController,
+    private val shizukuBridge: ShizukuBridge,
 ) : ViewModel() {
 
     private val permissionState = MutableStateFlow(readPermissions())
@@ -48,8 +52,12 @@ class SystemShadeSetupViewModel @Inject constructor(
     val uiState: StateFlow<SystemShadeSetupUiState> = combine(
         preferencesManager.preferencesFlow,
         permissionState,
-    ) { prefs, perms ->
-        SystemShadeSetupUiState(preferences = prefs, permissions = perms)
+        shizukuBridge.status,
+    ) { prefs, perms, shz ->
+        SystemShadeSetupUiState(
+            preferences = prefs,
+            permissions = perms.copy(shizukuStatus = shz),
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -58,6 +66,7 @@ class SystemShadeSetupViewModel @Inject constructor(
 
     fun refreshPermissions() {
         notificationRepository.refreshAccessStatus()
+        shizukuBridge.refreshStatus()
         permissionState.value = readPermissions()
     }
 
@@ -69,6 +78,7 @@ class SystemShadeSetupViewModel @Inject constructor(
             notificationAccessGranted = notificationRepository.listenerAccessEnabled.value,
             writeSettingsGranted = sys.canWriteSystemSettings,
             dndPolicyGranted = sys.dndAccessGranted,
+            shizukuStatus = shizukuBridge.refreshStatus(),
             needsRestrictedSettingsStep = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
         )
     }
@@ -103,5 +113,11 @@ class SystemShadeSetupViewModel @Inject constructor(
 
     fun openDndPolicySettings() {
         systemPanelController.openDndPolicySettings()
+    }
+
+    fun requestOrOpenShizuku() {
+        systemPanelController.requestOrOpenShizuku()
+        shizukuBridge.refreshStatus()
+        permissionState.value = readPermissions()
     }
 }

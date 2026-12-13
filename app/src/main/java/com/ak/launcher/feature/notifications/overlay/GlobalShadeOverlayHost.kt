@@ -44,6 +44,10 @@ import com.ak.launcher.feature.notifications.NotificationFilterTab
 import com.ak.launcher.feature.notifications.NotificationPanelSheet
 import com.ak.launcher.feature.notifications.NotificationRepository
 import com.ak.launcher.feature.notifications.NotificationShadeLogic
+import com.ak.launcher.feature.notifications.QsDispatchOutcome
+import com.ak.launcher.feature.notifications.QsTileId
+import com.ak.launcher.feature.notifications.QsTileSpecRegistry
+import com.ak.launcher.feature.notifications.ShizukuStatus
 import com.ak.launcher.feature.notifications.SnoozedNotificationModel
 import com.ak.launcher.feature.notifications.SystemControlsSnapshot
 import com.ak.launcher.feature.notifications.SystemPanelController
@@ -378,6 +382,7 @@ class GlobalShadeOverlayHost(
                 val torchEnabled by actionController.torchEnabledFlow.collectAsStateWithLifecycle(initialValue = false)
                 val controls by currentControls.collectAsStateWithLifecycle()
                 val mediaState by currentMedia.collectAsStateWithLifecycle()
+                val activeQsTiles = QsTileSpecRegistry.parseTileIds(prefs.qsTileOrderSerialized)
 
                 val summary = NotificationShadeLogic.summarizeGroups(
                     groups = rawGroups,
@@ -408,6 +413,7 @@ class GlobalShadeOverlayHost(
                         summary = summary,
                         torchEnabled = torchEnabled,
                         controlsSnapshot = controls,
+                        activeQsTiles = activeQsTiles,
                         mediaState = mediaState,
                         showSliders = prefs.notificationPanelShowSliders,
                         globalOverlayConnected = true,
@@ -433,26 +439,55 @@ class GlobalShadeOverlayHost(
                             launchShadeSetupScreen()
                         },
                         onOpenSystemPanel = ::openNativeSystemPanelAfterClosing,
-                        onToggleTorch = { actionController.toggleTorch() },
-                        onToggleDnd = {
-                            val toggled = systemPanelController.toggleDnd()
-                            if (!toggled) {
-                                detachPanelImmediately()
-                            } else {
-                                currentControls.value = systemPanelController.readSnapshot()
+                        onQsTileTap = { tile ->
+                            hostScope.launch {
+                                val outcome = systemPanelController.executeQsTileTap(
+                                    tile = tile,
+                                    onShadeHiddenForGlobalAction = { detachPanelImmediately() },
+                                )
+                                when (outcome) {
+                                    QsDispatchOutcome.UPDATED_LOCALLY -> {
+                                        currentControls.value = systemPanelController.readSnapshot()
+                                    }
+                                    QsDispatchOutcome.OPENED_EXTERNAL_PAGE -> {
+                                        detachPanelImmediately()
+                                    }
+                                    QsDispatchOutcome.CLOSE_SHADE_AND_WAIT -> Unit
+                                }
                             }
                         },
-                        onToggleRotation = {
-                            val changed = systemPanelController.toggleAutoRotate()
-                            if (!changed && !systemPanelController.readSnapshot().canWriteSystemSettings) {
-                                detachPanelImmediately()
-                            } else {
-                                currentControls.value = systemPanelController.readSnapshot()
+                        onQsTileLongPress = { tile ->
+                            detachPanelImmediately()
+                            systemPanelController.openQsTileSettings(tile)
+                        },
+                        onMoveQsTile = { tile, delta ->
+                            hostScope.launch {
+                                val next = QsTileSpecRegistry.moveTile(activeQsTiles, tile, delta)
+                                preferencesManager.setQsTileOrderSerialized(QsTileSpecRegistry.serializeTileIds(next))
                             }
                         },
-                        onCycleRingerMode = {
-                            systemPanelController.cycleRingerMode()
-                            currentControls.value = systemPanelController.readSnapshot()
+                        onAddQsTile = { tile ->
+                            hostScope.launch {
+                                val next = QsTileSpecRegistry.addTile(activeQsTiles, tile)
+                                preferencesManager.setQsTileOrderSerialized(QsTileSpecRegistry.serializeTileIds(next))
+                            }
+                        },
+                        onRemoveQsTile = { tile ->
+                            hostScope.launch {
+                                val next = QsTileSpecRegistry.removeTile(activeQsTiles, tile)
+                                preferencesManager.setQsTileOrderSerialized(QsTileSpecRegistry.serializeTileIds(next))
+                            }
+                        },
+                        onResetQsTiles = {
+                            hostScope.launch {
+                                preferencesManager.setQsTileOrderSerialized("")
+                            }
+                        },
+                        onRequestOrOpenShizuku = {
+                            if (controls.shizukuStatus != ShizukuStatus.READY) {
+                                detachPanelImmediately()
+                            }
+                            systemPanelController.requestOrOpenShizuku()
                         },
                         onToggleAutoBrightness = {
                             val changed = systemPanelController.toggleAutoBrightness()
@@ -461,34 +496,6 @@ class GlobalShadeOverlayHost(
                             } else {
                                 currentControls.value = systemPanelController.readSnapshot()
                             }
-                        },
-                        onOpenWifi = {
-                            detachPanelImmediately()
-                            actionController.openWifiPanel()
-                        },
-                        onOpenBluetooth = {
-                            detachPanelImmediately()
-                            actionController.openBluetoothPanel()
-                        },
-                        onOpenMobileData = {
-                            detachPanelImmediately()
-                            systemPanelController.openMobileDataSettings()
-                        },
-                        onOpenLocation = {
-                            detachPanelImmediately()
-                            systemPanelController.openLocationSettings()
-                        },
-                        onOpenBatterySaver = {
-                            detachPanelImmediately()
-                            systemPanelController.openBatterySaverSettings()
-                        },
-                        onOpenAirplaneMode = {
-                            detachPanelImmediately()
-                            systemPanelController.openAirplaneSettings()
-                        },
-                        onOpenHotspot = {
-                            detachPanelImmediately()
-                            systemPanelController.openHotspotSettings()
                         },
                         onOpenSystemSettings = {
                             detachPanelImmediately()
@@ -509,6 +516,10 @@ class GlobalShadeOverlayHost(
                                 autoBrightnessEnabled = false,
                             )
                         },
+                        onBrightnessLongPress = {
+                            detachPanelImmediately()
+                            systemPanelController.openDisplaySettings()
+                        },
                         onGrantWriteSettings = {
                             detachPanelImmediately()
                             systemPanelController.openWriteSettingsPermission()
@@ -516,6 +527,10 @@ class GlobalShadeOverlayHost(
                         onVolumeChange = { fraction ->
                             systemPanelController.setMusicVolume(fraction)
                             currentControls.value = currentControls.value.copy(volumeFraction = fraction.coerceIn(0f, 1f))
+                        },
+                        onVolumeLongPress = {
+                            detachPanelImmediately()
+                            systemPanelController.openVolumeOrSoundSettings()
                         },
                         onRingVolumeChange = { fraction ->
                             systemPanelController.setRingVolume(fraction)

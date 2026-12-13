@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import com.ak.launcher.core.designsystem.NotchedCornerShape
 import com.ak.launcher.core.designsystem.components.AkCommandRow
 import com.ak.launcher.core.designsystem.components.AkFramedPanel
 import com.ak.launcher.core.designsystem.components.AkWindowTitleBar
+import com.ak.launcher.feature.notifications.ShizukuStatus
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -295,6 +297,37 @@ fun SystemShadeSetupScreen(
                         leadingIcon = Icons.Outlined.DoNotDisturbOn,
                         active = perms.dndPolicyGranted,
                         onClick = viewModel::openDndPolicySettings,
+                    )
+                }
+            }
+
+            // Step 6: Optional Shizuku Direct Switching + QS Customization note
+            AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "STEP 6 // OPTIONAL SHIZUKU DIRECT SWITCHING",
+                        style = styles.menuItem,
+                        color = AkColors.Cyan,
+                    )
+                    Text(
+                        text = "Without Shizuku, Wi-Fi, Mobile Data, Bluetooth, Airplane Mode, Hotspot, Location, NFC, Battery Saver, and Dark Mode safely open their real Android settings page. With Shizuku active, ak luncher switches them directly inside the shade. Long-press any QS tile or slider label to jump to its Settings, or tap EDIT QS to reorder, add, and remove tiles.",
+                        style = styles.consoleLine,
+                        color = AkColors.SoftCyan,
+                    )
+                    val shzPrompt = when (perms.shizukuStatus) {
+                        ShizukuStatus.UNSUPPORTED -> "Requires Android 6.0+ (Settings fallback active)"
+                        ShizukuStatus.NOT_INSTALLED -> "Open / Install Shizuku App"
+                        ShizukuStatus.NOT_RUNNING -> "Start Shizuku Service in Shizuku App"
+                        ShizukuStatus.PERMISSION_REQUIRED -> "Authorize ak luncher in Shizuku"
+                        ShizukuStatus.READY -> "Shizuku Direct Switching Active"
+                    }
+                    AkCommandRow(
+                        command = shzPrompt,
+                        metaTag = perms.shizukuStatus.label,
+                        leadingIcon = Icons.Outlined.Terminal,
+                        active = perms.shizukuStatus == ShizukuStatus.READY,
+                        isRisky = perms.shizukuStatus == ShizukuStatus.PERMISSION_REQUIRED,
+                        onClick = viewModel::requestOrOpenShizuku,
                     )
                 }
             }

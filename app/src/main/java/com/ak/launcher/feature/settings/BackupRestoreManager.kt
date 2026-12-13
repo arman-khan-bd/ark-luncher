@@ -253,6 +253,7 @@ class BackupRestoreManager @Inject constructor(
         put("notificationPanelShowSliders", p.notificationPanelShowSliders)
         put("globalShadeOverlayEnabled", p.globalShadeOverlayEnabled)
         put("shadeTriggerHeightDp", p.shadeTriggerHeightDp)
+        put("qsTileOrderSerialized", p.qsTileOrderSerialized)
     }
 
     private fun decodePreferences(o: JSONObject): LauncherPreferences = LauncherPreferences(
@@ -280,6 +281,7 @@ class BackupRestoreManager @Inject constructor(
         notificationPanelShowSliders = o.optBoolean("notificationPanelShowSliders", true),
         globalShadeOverlayEnabled = o.optBoolean("globalShadeOverlayEnabled", true),
         shadeTriggerHeightDp = o.optInt("shadeTriggerHeightDp", 28).coerceIn(18, 48),
+        qsTileOrderSerialized = o.optString("qsTileOrderSerialized", ""),
     )
 
     private fun encodeTile(t: HomeTileEntity) = JSONObject().apply {
