@@ -17,7 +17,11 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "com.ak.launcher"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.ak.launcher"
