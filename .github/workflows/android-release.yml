@@ -64,13 +64,12 @@ jobs:
       - name: Run unit tests and build APKs
         run: |
           set -o pipefail
-          if ! gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain; then
-            gradle :app:compileDebugKotlin --no-daemon --console=plain > compile_plain.log 2>&1 || true
-            echo "=== :app:compileDebugKotlin OUTPUT ==="
-            awk '/^> Task :app:compileDebugKotlin/,/^\* What went wrong:/' compile_plain.log | tail -n 50
-            if ! grep -q '\.kt:' compile_plain.log; then
+          if ! gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain 2>&1 | tee full_gradle.log; then
+            echo "=== FAILED TASKS & ERRORS SUMMARY ==="
+            grep -nE '(^> Task .* FAILED|^e: |\.kt:[0-9]+|FAILED$|AssertionError|RuntimeException|Exception:|Caused by:|R8:|ERROR:)' -A 2 full_gradle.log | tail -n 70 || true
+            if grep -q ':app:compileDebugKotlin FAILED' full_gradle.log; then
               echo "=== :app:compileDebugKotlin --info ERRORS ==="
-              gradle :app:compileDebugKotlin --no-daemon --console=plain --info 2>&1 | grep -iE '(\.kt:[0-9]+|e: |unresolved|mismatch|cannot |error:|exception|caused by)' | tail -n 50 || true
+              gradle :app:compileDebugKotlin --no-daemon --console=plain --info 2>&1 | grep -iE '(\.kt:[0-9]+|^e: |unresolved|mismatch|cannot |error:|exception|caused by)' | tail -n 50 || true
             fi
             exit 1
           fi
