@@ -62,11 +62,17 @@ jobs:
           fi
 
       - name: Run unit tests and build APKs
-        run: gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain --stacktrace
+        run: |
+          set -o pipefail
+          gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain 2>&1 | tee gradle-build.log || {
+            echo "=== KOTLIN / GRADLE ERRORS ==="
+            grep -E '^(e: |> Task .* FAILED|FAILURE:|\* What went wrong:)' -A 4 gradle-build.log | head -n 120
+            exit 1
+          }
 
       - name: Build release App Bundle (AAB) when signed
         if: ${{ env.HAS_KEYSTORE == 'true' }}
-        run: gradle bundleRelease --no-daemon --console=plain --stacktrace
+        run: gradle bundleRelease --no-daemon --console=plain
 
       - name: Collect build artifacts
         run: |
