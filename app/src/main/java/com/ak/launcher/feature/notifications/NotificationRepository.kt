@@ -3,13 +3,18 @@ package com.ak.launcher.feature.notifications
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.RemoteInput
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.StatusBarNotification
 import android.util.LruCache
+import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
@@ -33,16 +38,29 @@ data class NotificationReplyAction(
     val actionIntent: PendingIntent,
 )
 
+data class NotificationButtonAction(
+    val index: Int,
+    val label: String,
+    val actionIntent: PendingIntent,
+)
+
 data class NotificationEntryModel(
     val key: String,
     val packageName: String,
     val appName: String,
     val title: String,
+    val subText: String = "",
     val text: String,
+    val textLines: List<String> = emptyList(),
     val postTimeMs: Long,
     val isClearable: Boolean,
+    val isOngoing: Boolean = false,
+    val progress: Int = 0,
+    val progressMax: Int = 0,
+    val progressIndeterminate: Boolean = false,
     val contentIntent: PendingIntent?,
     val replyAction: NotificationReplyAction?,
+    val buttonActions: List<NotificationButtonAction> = emptyList(),
 )
 
 data class AppNotificationGroup(
@@ -70,6 +88,9 @@ class NotificationRepository @Inject constructor(
 
     private val _groups = MutableStateFlow<List<AppNotificationGroup>>(emptyList())
     val groups: StateFlow<List<AppNotificationGroup>> = _groups.asStateFlow()
+
+    private val _mutedPackages = MutableStateFlow<Set<String>>(emptySet())
+    val mutedPackages: StateFlow<Set<String>> = _mutedPackages.asStateFlow()
 
     fun attachListener(listener: AkNotificationListener) {
         listenerRef = WeakReference(listener)
@@ -146,6 +167,52 @@ class NotificationRepository @Inject constructor(
         }.getOrDefault(false)
     }
 
+    fun triggerActionButton(action: NotificationButtonAction): Boolean {
+        return runCatching {
+            action.actionIntent.send()
+            true
+        }.getOrDefault(false)
+    }
+
+    fun copyNotificationText(entry: NotificationEntryModel): Boolean {
+        val formatted = NotificationShadeLogic.formatClipboardText(
+            appName = entry.appName,
+            title = entry.title,
+            text = entry.text,
+            textLines = entry.textLines,
+        )
+        if (formatted.isBlank()) return false
+        return runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+            cm.setPrimaryClip(ClipData.newPlainText(entry.appName, formatted))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun toggleMutePackage(packageName: String) {
+        val current = _mutedPackages.value
+        _mutedPackages.value = if (packageName in current) {
+            current - packageName
+        } else {
+            current + packageName
+        }
+    }
+
+    fun clearMutedPackages() {
+        _mutedPackages.value = emptySet()
+    }
+
+    fun openAppNotificationSettings(packageName: String) {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Api26NotificationSettings.intentForPackage(packageName)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        }.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
     fun dismissNotification(key: String) {
         runCatching { listenerRef.get()?.cancelNotification(key) }
     }
@@ -170,7 +237,7 @@ class NotificationRepository @Inject constructor(
     }
 
     fun openNotificationListenerSettings() {
-        val action = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP_MR1) {
+        val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
             Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
         } else {
             "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"
@@ -193,13 +260,23 @@ class NotificationRepository @Inject constructor(
     private fun toEntryModel(sbn: StatusBarNotification): NotificationEntryModel? {
         val extras = sbn.notification.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val subText = extras?.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
         val bigText = extras?.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
         val body = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+        val textLines = extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotEmpty() } }
+            ?: emptyList()
         val text = bigText.ifEmpty { body }
 
-        if (title.isEmpty() && text.isEmpty()) return null
+        if (title.isEmpty() && text.isEmpty() && textLines.isEmpty()) return null
 
-        val replyAction = sbn.notification.actions?.firstNotNullOfOrNull { action ->
+        val progress = extras?.getInt(Notification.EXTRA_PROGRESS, 0) ?: 0
+        val progressMax = extras?.getInt(Notification.EXTRA_PROGRESS_MAX, 0) ?: 0
+        val progressIndeterminate = extras?.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false) ?: false
+        val isOngoing = (sbn.notification.flags and Notification.FLAG_ONGOING_EVENT) != 0 || !sbn.isClearable
+
+        val actions = sbn.notification.actions.orEmpty()
+        val replyAction = actions.firstNotNullOfOrNull { action ->
             val remote = action.remoteInputs?.firstOrNull()
             val pi = action.actionIntent
             if (remote != null && pi != null) {
@@ -213,16 +290,34 @@ class NotificationRepository @Inject constructor(
             }
         }
 
+        val buttonActions = actions.mapIndexedNotNull { idx, action ->
+            val pi = action.actionIntent
+            val label = action.title?.toString()?.trim().orEmpty()
+            val hasRemote = !action.remoteInputs.isNullOrEmpty()
+            if (pi != null && label.isNotEmpty() && !hasRemote) {
+                NotificationButtonAction(index = idx, label = label, actionIntent = pi)
+            } else {
+                null
+            }
+        }.take(3)
+
         return NotificationEntryModel(
             key = sbn.key,
             packageName = sbn.packageName,
             appName = loadAppLabel(sbn.packageName),
             title = title.ifEmpty { loadAppLabel(sbn.packageName) },
+            subText = subText,
             text = text,
+            textLines = textLines,
             postTimeMs = sbn.postTime,
             isClearable = sbn.isClearable,
+            isOngoing = isOngoing,
+            progress = progress,
+            progressMax = progressMax,
+            progressIndeterminate = progressIndeterminate,
             contentIntent = sbn.notification.contentIntent,
             replyAction = replyAction,
+            buttonActions = buttonActions,
         )
     }
 
@@ -245,5 +340,13 @@ class NotificationRepository @Inject constructor(
             iconCache.put(packageName, bmp)
             bmp
         }.getOrNull()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private object Api26NotificationSettings {
+        fun intentForPackage(packageName: String): Intent =
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            }
     }
 }

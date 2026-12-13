@@ -6,11 +6,21 @@ import com.ak.launcher.core.database.entity.PinnedAppEntity
 import com.ak.launcher.core.model.GestureAction
 import com.ak.launcher.core.model.LauncherThemeMode
 import com.ak.launcher.core.system.DeviceTelemetry
+import com.ak.launcher.feature.appmenu.InstalledApp
+import com.ak.launcher.feature.contacts.ContactEntry
 import com.ak.launcher.feature.keyboard.KeyboardMode
 import com.ak.launcher.feature.keyboard.KeyboardUiState
 import com.ak.launcher.feature.notifications.AppNotificationGroup
+import com.ak.launcher.feature.notifications.NotificationFilterTab
+import com.ak.launcher.feature.notifications.NotificationShadeSummary
 import com.ak.launcher.feature.notifications.SystemControlsSnapshot
 import com.ak.launcher.feature.search.UniversalSearchResult
+import com.ak.launcher.feature.widgets.data.MediaControlState
+
+sealed interface CommandQuickPicker {
+    data class AppPicker(val apps: List<InstalledApp>) : CommandQuickPicker
+    data class ContactPicker(val contacts: List<ContactEntry>) : CommandQuickPicker
+}
 
 enum class ConsoleInputTarget {
     CONSOLE_COMMAND,
@@ -39,6 +49,7 @@ data class HomeUiState(
     val focusModeEnabled: Boolean = false,
     val focusStartedAtMs: Long = 0L,
     val focusBlockedPromptTile: HomeTileEntity? = null,
+    val quickPicker: CommandQuickPicker? = null,
     val notificationPanelEnabled: Boolean = true,
     val notificationPanelShowSliders: Boolean = true,
     val telemetry: DeviceTelemetry = DeviceTelemetry(),
@@ -50,7 +61,11 @@ data class HomeUiState(
     val showSystemLogPanel: Boolean = false,
     val notificationAccessEnabled: Boolean = false,
     val notificationGroups: List<AppNotificationGroup> = emptyList(),
+    val notificationFilterTab: NotificationFilterTab = NotificationFilterTab.ALL,
+    val mutedNotificationPackages: Set<String> = emptySet(),
+    val notificationSummary: NotificationShadeSummary = NotificationShadeSummary(0, 0, 0, 0),
     val systemControls: SystemControlsSnapshot = SystemControlsSnapshot(),
+    val panelMediaState: MediaControlState = MediaControlState(),
     val pages: List<List<HomeTileEntity>> = listOf(emptyList(), emptyList()),
     val currentPage: Int = 0,
     val dockTiles: List<HomeTileEntity> = emptyList(),

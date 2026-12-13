@@ -2,20 +2,28 @@ package com.ak.launcher.feature.home.shared
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.ak.launcher.core.database.entity.HomeTileEntity
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface HomeDropTarget {
     data class Tile(val tileId: String) : HomeDropTarget
@@ -81,53 +89,89 @@ class HomeDragController {
 
 /**
  * Unified gesture modifier supporting:
- * - Clean tap without movement -> [onTap]
- * - Scroll / swipe before long-press -> yielded to parent scroll/pager/swipe containers
+ * - Immediate press feedback via [interactionSource]
+ * - Clean single tap without requiring Enter/double-tap interference -> [onTap]
+ * - Scroll / swipe past touch slop before long-press -> yields cleanly to parent LazyColumn / Pager
  * - Long press without drag -> [onLongPressMenu]
  * - Long press followed by movement -> drag-and-drop via [dragController]
  */
 fun Modifier.homeTileGestures(
     tile: HomeTileEntity,
     dragController: HomeDragController,
+    interactionSource: MutableInteractionSource,
     onTap: (HomeTileEntity) -> Unit,
     onLongPressMenu: (HomeTileEntity) -> Unit,
     onDrop: (source: HomeTileEntity, target: HomeDropTarget?) -> Unit,
-): Modifier {
-    var itemTopLeftInRoot = Offset.Zero
-    return this
+): Modifier = composed {
+    val currentTile by rememberUpdatedState(tile)
+    val currentOnTap by rememberUpdatedState(onTap)
+    val currentOnLongPress by rememberUpdatedState(onLongPressMenu)
+    val currentOnDrop by rememberUpdatedState(onDrop)
+    val scope = rememberCoroutineScope()
+    var itemTopLeftInRoot by remember { mutableStateOf(Offset.Zero) }
+
+    this
         .onGloballyPositioned { coords ->
             val bounds = coords.boundsInRoot()
             itemTopLeftInRoot = bounds.topLeft
-            dragController.registerBounds(HomeDropTarget.Tile(tile.id), bounds)
+            dragController.registerBounds(HomeDropTarget.Tile(currentTile.id), bounds)
         }
-        .pointerInput(tile.id) {
+        .pointerInput(tile.id, interactionSource) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                val longPress = awaitLongPressOrCancellation(down.id)
-                if (longPress == null) {
-                    val lastChange = currentEvent.changes.firstOrNull { it.id == down.id }
-                    val moved = lastChange != null &&
-                        (lastChange.position - down.position).getDistance() > viewConfiguration.touchSlop
-                    if (lastChange != null && !lastChange.isConsumed && lastChange.changedToUp() && !moved) {
-                        onTap(tile)
+                val press = PressInteraction.Press(down.position)
+                scope.launch { interactionSource.emit(press) }
+
+                val slop = viewConfiguration.touchSlop
+                var releasedUp = false
+                var cancelled = false
+
+                val waitResult = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || change.isConsumed) {
+                            cancelled = true
+                            break
+                        }
+                        if (change.changedToUpIgnoreConsumed()) {
+                            change.consume()
+                            releasedUp = true
+                            break
+                        }
+                        if ((change.position - down.position).getDistance() > slop) {
+                            cancelled = true
+                            break
+                        }
                     }
+                }
+
+                if (releasedUp) {
+                    scope.launch { interactionSource.emit(PressInteraction.Release(press)) }
+                    currentOnTap(currentTile)
                     return@awaitEachGesture
                 }
 
+                if (cancelled || waitResult != null) {
+                    scope.launch { interactionSource.emit(PressInteraction.Cancel(press)) }
+                    return@awaitEachGesture
+                }
+
+                // Long press threshold reached without lift or scroll movement
+                scope.launch { interactionSource.emit(PressInteraction.Cancel(press)) }
                 var isDragging = false
-                val startLocal = longPress.position
-                val slop = viewConfiguration.touchSlop
+                val startLocal = down.position
 
                 try {
                     while (true) {
-                        val event = awaitPointerEvent()
+                        val event = awaitPointerEvent(PointerEventPass.Main)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
+                        if (!change.pressed || change.changedToUpIgnoreConsumed()) {
                             change.consume()
                             if (isDragging) {
-                                dragController.finishDrag(onDrop)
+                                dragController.finishDrag(currentOnDrop)
                             } else {
-                                onLongPressMenu(tile)
+                                currentOnLongPress(currentTile)
                             }
                             isDragging = false
                             break
@@ -136,7 +180,7 @@ fun Modifier.homeTileGestures(
                         val dist = (change.position - startLocal).getDistance()
                         if (!isDragging && dist > slop) {
                             isDragging = true
-                            dragController.startDrag(tile, itemTopLeftInRoot + change.position)
+                            dragController.startDrag(currentTile, itemTopLeftInRoot + change.position)
                         }
                         if (isDragging) {
                             change.consume()
@@ -144,7 +188,7 @@ fun Modifier.homeTileGestures(
                         }
                     }
                 } finally {
-                    if (isDragging && dragController.draggingTile?.id == tile.id) {
+                    if (isDragging && dragController.draggingTile?.id == currentTile.id) {
                         dragController.cancelDrag()
                     }
                 }

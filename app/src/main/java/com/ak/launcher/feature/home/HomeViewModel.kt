@@ -23,6 +23,7 @@ import com.ak.launcher.core.system.DeviceActionController
 import com.ak.launcher.core.system.DeviceTelemetry
 import com.ak.launcher.core.system.DeviceTelemetryRepository
 import com.ak.launcher.core.system.LocateResult
+import com.ak.launcher.feature.appmenu.InstalledApp
 import com.ak.launcher.feature.contacts.ContactEntry
 import com.ak.launcher.feature.contacts.ContactsRepository
 import com.ak.launcher.feature.home.shared.HomeDropTarget
@@ -34,12 +35,18 @@ import com.ak.launcher.feature.keyboard.KeyboardMode
 import com.ak.launcher.feature.keyboard.KeyboardUiState
 import com.ak.launcher.feature.keyboard.ShiftState
 import com.ak.launcher.feature.notifications.AppNotificationGroup
+import com.ak.launcher.feature.notifications.NotificationButtonAction
 import com.ak.launcher.feature.notifications.NotificationEntryModel
+import com.ak.launcher.feature.notifications.NotificationFilterTab
 import com.ak.launcher.feature.notifications.NotificationRepository
+import com.ak.launcher.feature.notifications.NotificationShadeLogic
+import com.ak.launcher.feature.notifications.NotificationShadeSummary
 import com.ak.launcher.feature.notifications.SystemControlsSnapshot
 import com.ak.launcher.feature.notifications.SystemPanelController
 import com.ak.launcher.feature.search.UniversalSearchEngine
 import com.ak.launcher.feature.search.UniversalSearchResult
+import com.ak.launcher.feature.widgets.data.MediaControlRepository
+import com.ak.launcher.feature.widgets.data.MediaControlState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.Locale
 import javax.inject.Inject
@@ -77,8 +84,10 @@ class HomeViewModel @Inject constructor(
     private val actionController: DeviceActionController,
     private val notificationRepository: NotificationRepository,
     private val systemPanelController: SystemPanelController,
+    private val mediaControlRepository: MediaControlRepository,
     private val contactsRepository: ContactsRepository,
     private val universalSearchEngine: UniversalSearchEngine,
+    private val commandExecutor: CommandExecutor,
     private val clipboardStore: KeyboardClipboardStore,
     private val haptics: AkHaptics,
 ) : ViewModel() {
@@ -91,6 +100,8 @@ class HomeViewModel @Inject constructor(
     private val accessibilityPromptMessage = MutableStateFlow<String?>(null)
     private val showSystemLogPanel = MutableStateFlow(false)
     private val manualControlsOverride = MutableStateFlow<SystemControlsSnapshot?>(null)
+    private val notificationFilterTab = MutableStateFlow(NotificationFilterTab.ALL)
+    private val panelMediaState = MutableStateFlow(mediaControlRepository.readState())
     private val keyboardVisible = MutableStateFlow(true)
     private val activeInputTarget = MutableStateFlow(ConsoleInputTarget.CONSOLE_COMMAND)
     private val searchQuery = MutableStateFlow("")
@@ -104,6 +115,7 @@ class HomeViewModel @Inject constructor(
     private val universalSearchQuery = MutableStateFlow("")
     private val contactsSearchCache = MutableStateFlow<List<ContactEntry>>(emptyList())
     private val focusBlockedPromptTile = MutableStateFlow<HomeTileEntity?>(null)
+    private val quickPicker = MutableStateFlow<CommandQuickPicker?>(null)
 
     private val customCommandsCache = MutableStateFlow<List<CustomCommandEntity>>(emptyList())
     private val macrosCache = MutableStateFlow<List<CommandMacroEntity>>(emptyList())
@@ -123,30 +135,6 @@ class HomeViewModel @Inject constructor(
         KeyboardUiState(mode = KeyboardMode.HOME_CONSOLE),
     )
 
-    private val staticCommands = listOf(
-        "apps",
-        "widgets",
-        "log",
-        "search",
-        "focus",
-        "boot",
-        "settings",
-        "wifi",
-        "bluetooth",
-        "torch",
-        "lock",
-        "clear",
-        "locate me",
-        "power",
-        "contacts",
-        "keyboard",
-        "theme grid",
-        "theme console",
-        "set home",
-        "status",
-        "help",
-    )
-
     init {
         viewModelScope.launch {
             customCommandDao.observeAll().collect { customCommandsCache.value = it }
@@ -154,6 +142,159 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             commandMacroDao.observeAll().collect { macrosCache.value = it }
         }
+        if (contactsRepository.hasReadPermission()) {
+            viewModelScope.launch {
+                contactsSearchCache.value = contactsRepository.loadContacts()
+            }
+        }
+    }
+
+    private val commandHost = object : CommandHostAdapter {
+        override fun openAppMenu() {
+            _navigationEvents.trySend(HomeNavigationEvent.OpenAppMenu)
+        }
+
+        override fun openWidgets() {
+            _navigationEvents.trySend(HomeNavigationEvent.OpenWidgets)
+        }
+
+        override fun openNotificationShade() {
+            openSystemLogPanel()
+        }
+
+        override fun openUniversalSearch() {
+            this@HomeViewModel.openUniversalSearch()
+        }
+
+        override fun replayBootSequence() {
+            bootCompletedThisSession.value = false
+        }
+
+        override suspend fun setFocusMode(explicit: Boolean?): Boolean {
+            val next = explicit ?: !uiState.value.focusModeEnabled
+            preferencesManager.setFocusMode(next)
+            return next
+        }
+
+        override fun openContacts() {
+            _navigationEvents.trySend(HomeNavigationEvent.OpenContacts)
+        }
+
+        override fun openSettings() {
+            _navigationEvents.trySend(HomeNavigationEvent.OpenSettings)
+        }
+
+        override fun openKeyboardSetup() {
+            _navigationEvents.trySend(HomeNavigationEvent.OpenKeyboardSetup)
+        }
+
+        override fun requestDefaultHomeRole() {
+            this@HomeViewModel.requestDefaultHomeRole()
+        }
+
+        override fun isLockScreenSupported(): Boolean = actionController.isLockScreenSupported()
+
+        override fun lockScreen(): Boolean = actionController.lockScreen()
+
+        override fun openPowerMenu(): Boolean = actionController.openPowerMenu()
+
+        override fun promptAccessibility(message: String) {
+            accessibilityPromptMessage.value = message
+        }
+
+        override fun openAccessibilitySettings() {
+            this@HomeViewModel.openAccessibilitySettings()
+        }
+
+        override fun toggleAppLockGuard(): Boolean {
+            val next = !appLockArmed.value
+            appLockArmed.value = next
+            return next
+        }
+
+        override fun openWifiPanel(): Boolean = actionController.openWifiPanel()
+
+        override fun openBluetoothPanel(): Boolean = actionController.openBluetoothPanel()
+
+        override fun toggleTorch(explicit: Boolean?): Result<Boolean> = actionController.toggleTorch(explicit)
+
+        override fun clearConsoleLog() {
+            consoleLog.value = emptyList()
+        }
+
+        override fun readLocation(): LocateResult = actionController.readLastKnownLocation()
+
+        override fun requestLocationPermission() {
+            _navigationEvents.trySend(HomeNavigationEvent.RequestLocationPermission)
+        }
+
+        override suspend fun setThemeMode(mode: LauncherThemeMode) {
+            preferencesManager.setThemeMode(mode)
+        }
+
+        override fun deviceStatusSummary(): String {
+            val t = uiState.value.telemetry
+            return "${t.deviceModel} | ${t.androidVersion} (API ${Build.VERSION.SDK_INT}) | BAT ${t.batteryPercent}% | NET ${t.networkLabel}"
+        }
+
+        override fun installedApps(): List<InstalledApp> = appLayoutRepository.installedApps.value
+
+        override suspend fun launchApp(app: InstalledApp): Boolean {
+            return launchAppSuspend(
+                HomeTileEntity(
+                    id = "cmd_open_${app.packageName}",
+                    kind = HomeTileKind.APP,
+                    label = app.label,
+                    packageName = app.packageName,
+                ),
+            )
+        }
+
+        override fun openAppPicker(apps: List<InstalledApp>) {
+            quickPicker.value = CommandQuickPicker.AppPicker(apps)
+        }
+
+        override fun hasContactsPermission(): Boolean = contactsRepository.hasReadPermission()
+
+        override suspend fun loadContactsForPicker(): List<ContactEntry> {
+            val loaded = contactsRepository.loadContacts()
+            contactsSearchCache.value = loaded
+            return loaded
+        }
+
+        override fun openContactPicker(contacts: List<ContactEntry>) {
+            quickPicker.value = CommandQuickPicker.ContactPicker(contacts)
+        }
+
+        override suspend fun callByQuery(query: String): CallResult = actionController.callByQuery(query)
+
+        override fun requestContactsPermission(pendingTarget: String?) {
+            pendingCallTarget = pendingTarget
+            _navigationEvents.trySend(HomeNavigationEvent.RequestContactsPermission)
+        }
+
+        override fun scheduleMacroSteps(macro: CommandMacroEntity, runner: suspend (String) -> Unit) {
+            val rawSteps = MacroParser.parseSteps(macro.stepsSerialized)
+            val safeSteps = MacroParser.filterNonRecursiveSteps(macro.name, rawSteps)
+            viewModelScope.launch {
+                for (step in safeSteps) {
+                    runner(step)
+                    delay(160L)
+                }
+            }
+        }
+
+        override fun appendLog(text: String, isCommand: Boolean, isError: Boolean) {
+            this@HomeViewModel.appendLog(text, isCommand, isError)
+        }
+    }
+
+    private val suggestionsLookupBundle = combine(
+        customCommandsCache,
+        macrosCache,
+        contactsSearchCache,
+    ) { customCmds, macros, contacts ->
+        Triple(customCmds, macros, contacts)
     }
 
     private val suggestionsFlow = combine(
@@ -161,28 +302,18 @@ class HomeViewModel @Inject constructor(
         searchQuery,
         activeInputTarget,
         appLayoutRepository.installedApps,
-        combine(customCommandsCache, macrosCache) { cmds, macros -> cmds to macros },
-    ) { cmdInput, filterInput, target, apps, (customCmds, macros) ->
-        val raw = if (target == ConsoleInputTarget.SEARCH_FILTER) filterInput else cmdInput
-        val clean = raw.trim()
-        if (target == ConsoleInputTarget.CONSOLE_COMMAND && clean.startsWith("open ", ignoreCase = true)) {
-            val appPrefix = clean.removePrefix("open ").trim()
-            apps.filter { appPrefix.isEmpty() || it.label.contains(appPrefix, ignoreCase = true) }
-                .take(5)
-                .map { "open ${it.label.lowercase(Locale.US)}" }
-        } else if (clean.isEmpty()) {
-            (macros.map { it.name } + customCmds.map { it.trigger } + listOf("apps", "wifi", "torch", "focus"))
-                .distinct()
-                .take(5)
-        } else {
-            val macroMatches = macros.map { it.name }.filter { it.startsWith(clean, ignoreCase = true) }
-            val customMatches = customCmds.map { it.trigger }.filter { it.startsWith(clean, ignoreCase = true) }
-            val cmdMatches = staticCommands.filter { it.startsWith(clean, ignoreCase = true) }
-            val appMatches = apps
-                .filter { it.label.startsWith(clean, ignoreCase = true) }
-                .map { "open ${it.label.lowercase(Locale.US)}" }
-            (macroMatches + customMatches + cmdMatches + appMatches).distinct().take(5)
-        }
+        suggestionsLookupBundle,
+    ) { cmdInput, filterInput, target, apps, (customCmds, macros, contacts) ->
+        commandExecutor.suggestionsFor(
+            target = target,
+            consoleInput = cmdInput,
+            searchQuery = filterInput,
+            apps = apps,
+            contacts = contacts,
+            hasContactsPermission = contactsRepository.hasReadPermission(),
+            customCommands = customCmds,
+            macros = macros,
+        )
     }
 
     private val universalResultsFlow = combine(
@@ -230,7 +361,11 @@ class HomeViewModel @Inject constructor(
         val showPanel: Boolean,
         val listenerEnabled: Boolean,
         val groups: List<AppNotificationGroup>,
+        val filterTab: NotificationFilterTab,
+        val mutedPackages: Set<String>,
+        val summary: NotificationShadeSummary,
         val controls: SystemControlsSnapshot,
+        val mediaState: MediaControlState,
     )
 
     private data class ExtrasBundle(
@@ -239,6 +374,7 @@ class HomeViewModel @Inject constructor(
         val searchQ: String,
         val searchResults: List<UniversalSearchResult>,
         val focusPrompt: HomeTileEntity?,
+        val quickPicker: CommandQuickPicker?,
     )
 
     private val systemBundleFlow = combine(
@@ -271,14 +407,40 @@ class HomeViewModel @Inject constructor(
         LayoutBundle(tiles, folders, page, folderId, longTile)
     }
 
-    private val panelBundleFlow = combine(
+    private val panelControlsBundleFlow = combine(
         showSystemLogPanel,
-        notificationRepository.listenerAccessEnabled,
-        notificationRepository.groups,
         systemPanelController.snapshotChangesFlow,
         manualControlsOverride,
-    ) { showPanel, listenerEnabled, groups, sysSnap, manual ->
-        PanelBundle(showPanel, listenerEnabled, groups, manual ?: sysSnap)
+        panelMediaState,
+    ) { showPanel, sysSnap, manual, media ->
+        Five(showPanel, manual ?: sysSnap, media, Unit, Unit)
+    }
+
+    private val panelNotificationsBundleFlow = combine(
+        notificationRepository.listenerAccessEnabled,
+        notificationRepository.groups,
+        notificationFilterTab,
+        notificationRepository.mutedPackages,
+    ) { listenerEnabled, rawGroups, filterTab, muted ->
+        val summary = NotificationShadeLogic.summarizeGroups(rawGroups, muted)
+        val filtered = NotificationShadeLogic.filterGroups(rawGroups, filterTab, muted)
+        Five(listenerEnabled, filtered, filterTab, muted, summary)
+    }
+
+    private val panelBundleFlow = combine(
+        panelControlsBundleFlow,
+        panelNotificationsBundleFlow,
+    ) { ctrl, notif ->
+        PanelBundle(
+            showPanel = ctrl.first,
+            listenerEnabled = notif.first,
+            groups = notif.second,
+            filterTab = notif.third,
+            mutedPackages = notif.fourth,
+            summary = notif.fifth,
+            controls = ctrl.second,
+            mediaState = ctrl.third,
+        )
     }
 
     private val extrasBundleFlow = combine(
@@ -286,9 +448,9 @@ class HomeViewModel @Inject constructor(
         showUniversalSearch,
         universalSearchQuery,
         universalResultsFlow,
-        focusBlockedPromptTile,
-    ) { bootDone, showSearch, searchQ, results, focusPrompt ->
-        ExtrasBundle(bootDone, showSearch, searchQ, results, focusPrompt)
+        combine(focusBlockedPromptTile, quickPicker) { focus, picker -> focus to picker },
+    ) { bootDone, showSearch, searchQ, results, (focusPrompt, picker) ->
+        ExtrasBundle(bootDone, showSearch, searchQ, results, focusPrompt, picker)
     }
 
     private val prefsAndLayoutFlow = combine(
@@ -331,6 +493,7 @@ class HomeViewModel @Inject constructor(
             focusModeEnabled = prefs.focusModeEnabled,
             focusStartedAtMs = prefs.focusModeStartedAtMs,
             focusBlockedPromptTile = extras.focusPrompt,
+            quickPicker = extras.quickPicker,
             notificationPanelEnabled = prefs.notificationPanelEnabled,
             notificationPanelShowSliders = prefs.notificationPanelShowSliders,
             telemetry = sys.telemetry,
@@ -342,7 +505,11 @@ class HomeViewModel @Inject constructor(
             showSystemLogPanel = panel.showPanel,
             notificationAccessEnabled = panel.listenerEnabled,
             notificationGroups = panel.groups,
+            notificationFilterTab = panel.filterTab,
+            mutedNotificationPackages = panel.mutedPackages,
+            notificationSummary = panel.summary,
             systemControls = panel.controls,
+            panelMediaState = panel.mediaState,
             pages = pages,
             currentPage = layout.page.coerceIn(0, pages.lastIndex),
             dockTiles = dockTiles,
@@ -384,6 +551,12 @@ class HomeViewModel @Inject constructor(
         isDefaultHome.value = actionController.isDefaultHomeLauncher()
         notificationRepository.refreshAccessStatus()
         manualControlsOverride.value = systemPanelController.readSnapshot()
+        panelMediaState.value = mediaControlRepository.readState()
+        if (contactsRepository.hasReadPermission()) {
+            viewModelScope.launch {
+                contactsSearchCache.value = contactsRepository.loadContacts()
+            }
+        }
         viewModelScope.launch {
             appLayoutRepository.reconcileWithInstalledApps()
         }
@@ -437,7 +610,7 @@ class HomeViewModel @Inject constructor(
                 }
             }
             is UniversalSearchResult.CommandResult -> runCommand(result.commandText)
-            is UniversalSearchResult.MacroResult -> executeMacro(result.macro)
+            is UniversalSearchResult.MacroResult -> runCommand(result.macro.name)
             is UniversalSearchResult.NoteResult -> _navigationEvents.trySend(HomeNavigationEvent.OpenWidgets)
             is UniversalSearchResult.SettingResult -> _navigationEvents.trySend(HomeNavigationEvent.OpenSettings)
         }
@@ -483,6 +656,7 @@ class HomeViewModel @Inject constructor(
         if (!uiState.value.notificationPanelEnabled) return
         notificationRepository.refreshAccessStatus()
         manualControlsOverride.value = systemPanelController.readSnapshot()
+        panelMediaState.value = mediaControlRepository.readState()
         showSystemLogPanel.value = true
     }
 
@@ -494,14 +668,7 @@ class HomeViewModel @Inject constructor(
             GestureAction.WIDGETS -> _navigationEvents.trySend(HomeNavigationEvent.OpenWidgets)
             GestureAction.UNIVERSAL_SEARCH -> openUniversalSearch()
             GestureAction.TORCH -> runCommand("torch")
-            GestureAction.LOCK_SCREEN -> {
-                if (!actionController.isLockScreenSupported()) {
-                    appendLog("LOCK SCREEN ACTION REQUIRES ANDROID 9 OR NEWER", isError = true)
-                } else if (!actionController.lockScreen()) {
-                    accessibilityPromptMessage.value = "LOCK SCREEN REQUIRES OPTIONAL ACCESSIBILITY"
-                    appendLog("LOCK SCREEN NEEDS OPTIONAL ACCESSIBILITY SERVICE", isError = true)
-                }
-            }
+            GestureAction.LOCK_SCREEN -> runCommand("lock")
             GestureAction.FOCUS_MODE -> toggleFocusMode()
             GestureAction.TOGGLE_THEME -> viewModelScope.launch {
                 val next = if (uiState.value.themeMode == LauncherThemeMode.CONSOLE) {
@@ -540,10 +707,53 @@ class HomeViewModel @Inject constructor(
         actionController.openBluetoothPanel()
     }
 
+    fun openPanelMobileData() {
+        systemPanelController.openMobileDataSettings()
+    }
+
+    fun openPanelLocation() {
+        systemPanelController.openLocationSettings()
+    }
+
+    fun openPanelBatterySaver() {
+        systemPanelController.openBatterySaverSettings()
+    }
+
+    fun openPanelAirplaneMode() {
+        systemPanelController.openAirplaneSettings()
+    }
+
+    fun openPanelHotspot() {
+        systemPanelController.openHotspotSettings()
+    }
+
+    fun openPanelSystemSettings() {
+        systemPanelController.openSystemSettings()
+    }
+
+    fun openPanelSystemQsShade() {
+        if (!systemPanelController.openSystemQuickSettingsShade()) {
+            systemPanelController.openSystemSettings()
+        }
+    }
+
+    fun togglePanelAutoBrightness() {
+        systemPanelController.toggleAutoBrightness()
+        manualControlsOverride.value = systemPanelController.readSnapshot()
+    }
+
+    fun cyclePanelRingerMode() {
+        systemPanelController.cycleRingerMode()
+        manualControlsOverride.value = systemPanelController.readSnapshot()
+    }
+
     fun setPanelBrightness(fraction: Float) {
         systemPanelController.setSystemBrightness(fraction)
         val current = manualControlsOverride.value ?: systemPanelController.readSnapshot()
-        manualControlsOverride.value = current.copy(brightnessFraction = fraction.coerceIn(0.02f, 1f))
+        manualControlsOverride.value = current.copy(
+            brightnessFraction = fraction.coerceIn(0.02f, 1f),
+            autoBrightnessEnabled = false,
+        )
     }
 
     fun openWriteSettingsPermission() {
@@ -554,6 +764,65 @@ class HomeViewModel @Inject constructor(
         systemPanelController.setMusicVolume(fraction)
         val current = manualControlsOverride.value ?: systemPanelController.readSnapshot()
         manualControlsOverride.value = current.copy(volumeFraction = fraction.coerceIn(0f, 1f))
+    }
+
+    fun setPanelRingVolume(fraction: Float) {
+        systemPanelController.setRingVolume(fraction)
+        val current = manualControlsOverride.value ?: systemPanelController.readSnapshot()
+        manualControlsOverride.value = current.copy(ringVolumeFraction = fraction.coerceIn(0f, 1f))
+    }
+
+    fun setPanelNotificationVolume(fraction: Float) {
+        systemPanelController.setNotificationVolume(fraction)
+        val current = manualControlsOverride.value ?: systemPanelController.readSnapshot()
+        manualControlsOverride.value = current.copy(notificationVolumeFraction = fraction.coerceIn(0f, 1f))
+    }
+
+    fun setPanelAlarmVolume(fraction: Float) {
+        systemPanelController.setAlarmVolume(fraction)
+        val current = manualControlsOverride.value ?: systemPanelController.readSnapshot()
+        manualControlsOverride.value = current.copy(alarmVolumeFraction = fraction.coerceIn(0f, 1f))
+    }
+
+    fun panelMediaPlayPause() {
+        mediaControlRepository.playPause()
+        panelMediaState.value = mediaControlRepository.readState()
+    }
+
+    fun panelMediaPrevious() {
+        mediaControlRepository.previous()
+        panelMediaState.value = mediaControlRepository.readState()
+    }
+
+    fun panelMediaNext() {
+        mediaControlRepository.next()
+        panelMediaState.value = mediaControlRepository.readState()
+    }
+
+    fun setNotificationFilterTab(tab: NotificationFilterTab) {
+        notificationFilterTab.value = tab
+    }
+
+    fun toggleMuteNotificationPackage(packageName: String) {
+        notificationRepository.toggleMutePackage(packageName)
+    }
+
+    fun clearMutedNotificationPackages() {
+        notificationRepository.clearMutedPackages()
+    }
+
+    fun triggerNotificationAction(action: NotificationButtonAction) {
+        notificationRepository.triggerActionButton(action)
+    }
+
+    fun copyNotificationText(entry: NotificationEntryModel) {
+        if (notificationRepository.copyNotificationText(entry)) {
+            appendLog("COPIED NOTIFICATION: ${entry.appName}")
+        }
+    }
+
+    fun openAppNotificationSettings(packageName: String) {
+        notificationRepository.openAppNotificationSettings(packageName)
     }
 
     fun openNotificationListenerSettings() {
@@ -624,31 +893,46 @@ class HomeViewModel @Inject constructor(
     }
 
     fun onTileTap(tile: HomeTileEntity) {
+        onTapFeedback(isLongPress = false)
         if (tile.isLocked && appLockArmed.value) {
             appendLog("ITEM LOCKED: ${tile.label} (LONG-PRESS TO UNLOCK)", isError = true)
             return
         }
         when (tile.kind) {
             HomeTileKind.FOLDER -> openFolderId.value = tile.folderId
-            HomeTileKind.COMMAND -> onQuickCommandClick(tile.commandId ?: tile.label)
+            HomeTileKind.COMMAND -> viewModelScope.launch {
+                commandExecutor.executeTile(
+                    tile = tile,
+                    host = commandHost,
+                    customCommands = customCommandsCache.value,
+                    macros = macrosCache.value,
+                )
+            }
             HomeTileKind.APP -> launchAppWithFocusGuard(tile)
         }
     }
 
     private fun launchAppWithFocusGuard(tile: HomeTileEntity) {
-        val pkg = tile.packageName ?: return
         viewModelScope.launch {
-            val prefs = preferencesManager.preferencesFlow.first()
-            if (FocusPolicy.isPackageBlocked(prefs.focusModeEnabled, pkg, prefs.focusBlockedPackages)) {
-                focusBlockedPromptTile.value = tile
-                return@launch
-            }
-            if (actionController.launchPackage(pkg)) {
-                appLayoutRepository.recordAppLaunch(pkg)
-                appendLog("OPENED: ${tile.label}")
-            } else {
-                appendLog("APP UNAVAILABLE: ${tile.label}", isError = true)
-            }
+            launchAppSuspend(tile)
+        }
+    }
+
+    private suspend fun launchAppSuspend(tile: HomeTileEntity): Boolean {
+        val pkg = tile.packageName ?: return false
+        val prefs = preferencesManager.preferencesFlow.first()
+        if (FocusPolicy.isPackageBlocked(prefs.focusModeEnabled, pkg, prefs.focusBlockedPackages)) {
+            focusBlockedPromptTile.value = tile
+            appendLog("FOCUS MODE BLOCKED: ${tile.label}", isError = true)
+            return false
+        }
+        return if (actionController.launchPackage(pkg)) {
+            appLayoutRepository.recordAppLaunch(pkg)
+            appendLog("OPENED: ${tile.label}")
+            true
+        } else {
+            appendLog("APP UNAVAILABLE: ${tile.label}", isError = true)
+            false
         }
     }
 
@@ -740,21 +1024,36 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { appLayoutRepository.deleteFolderAndRestoreChildren(id) }
     }
 
-    fun onQuickCommandClick(commandId: String) {
-        when (commandId) {
-            "apps" -> _navigationEvents.trySend(HomeNavigationEvent.OpenAppMenu)
-            "widgets" -> _navigationEvents.trySend(HomeNavigationEvent.OpenWidgets)
-            "settings" -> _navigationEvents.trySend(HomeNavigationEvent.OpenSettings)
-            "log" -> openSystemLogPanel()
-            "wifi" -> runCommand("wifi")
-            "bluetooth" -> runCommand("bluetooth")
-            "torch" -> runCommand("torch")
-            "lock_apps" -> runCommand("lock apps")
-            "clear" -> runCommand("clear")
-            "locate me" -> runCommand("locate me")
-            "power" -> runCommand("power")
-            else -> runCommand(commandId)
+    fun dismissQuickPicker() {
+        quickPicker.value = null
+    }
+
+    fun onQuickPickerAppSelected(app: InstalledApp) {
+        quickPicker.value = null
+        onTapFeedback(isLongPress = false)
+        launchAppWithFocusGuard(
+            HomeTileEntity(
+                id = "picker_${app.packageName}",
+                kind = HomeTileKind.APP,
+                label = app.label,
+                packageName = app.packageName,
+            ),
+        )
+    }
+
+    fun onQuickPickerContactSelected(contact: ContactEntry) {
+        quickPicker.value = null
+        onTapFeedback(isLongPress = false)
+        val number = contact.primaryNumber ?: return
+        if (contactsRepository.openDialer(number)) {
+            appendLog("DIALING ${contact.displayName} ($number)")
+        } else {
+            appendLog("DIALER UNAVAILABLE FOR ${contact.displayName}", isError = true)
         }
+    }
+
+    fun onQuickCommandClick(commandId: String) {
+        runCommand(commandId)
     }
 
     fun launchPinnedApp(app: PinnedAppEntity) {
@@ -770,7 +1069,7 @@ class HomeViewModel @Inject constructor(
 
     fun onLocationPermissionResult(granted: Boolean) {
         if (granted) {
-            executeLocateMe()
+            runCommand("locate me")
         } else {
             appendLog("LOCATION DENIED // LAUNCHER CONTINUES NORMALLY", isError = true)
         }
@@ -779,8 +1078,17 @@ class HomeViewModel @Inject constructor(
     fun onContactsPermissionResult(granted: Boolean) {
         val target = pendingCallTarget
         pendingCallTarget = null
-        if (granted && !target.isNullOrBlank()) {
-            viewModelScope.launch { executeCall(target) }
+        if (granted) {
+            viewModelScope.launch {
+                contactsSearchCache.value = contactsRepository.loadContacts()
+                if (target != null) {
+                    if (target.isEmpty()) {
+                        runCommand("call")
+                    } else {
+                        runCommand("call $target")
+                    }
+                }
+            }
         } else {
             appendLog("CONTACTS DENIED // TRY 'call <number>' DIRECTLY", isError = true)
         }
@@ -872,11 +1180,14 @@ class HomeViewModel @Inject constructor(
                 keyboardMeta.value = keyboardMeta.value.copy(layer = action.layer)
             }
             is KeyboardKeyAction.PickSuggestion -> {
-                if (target == ConsoleInputTarget.SEARCH_FILTER) {
-                    searchQuery.value = action.suggestion
-                } else {
-                    consoleInput.value = action.suggestion
+                if (target == ConsoleInputTarget.CONSOLE_COMMAND) {
+                    consoleInput.value = ""
                 }
+                if (commandHistory.lastOrNull() != action.suggestion) {
+                    commandHistory.add(action.suggestion)
+                }
+                historyCursor = -1
+                runCommand(action.suggestion)
             }
             is KeyboardKeyAction.PasteClipboard -> {
                 if (target == ConsoleInputTarget.SEARCH_FILTER) {
@@ -917,192 +1228,15 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    private fun executeMacro(macro: CommandMacroEntity) {
-        val rawSteps = MacroParser.parseSteps(macro.stepsSerialized)
-        val safeSteps = MacroParser.filterNonRecursiveSteps(macro.name, rawSteps)
-        appendLog("MACRO [${macro.name}] -> ${safeSteps.size} STEPS")
-        viewModelScope.launch {
-            for (step in safeSteps) {
-                runCommand(step, allowLookup = false)
-                delay(160L)
-            }
-        }
-    }
-
     private fun runCommand(rawCommand: String, allowLookup: Boolean = true) {
-        val clean = rawCommand.trim()
-        if (clean.isEmpty()) return
-        val lower = clean.lowercase(Locale.US)
-
-        if (allowLookup) {
-            val macroTarget = if (lower.startsWith("macro ")) {
-                clean.substring(6).trim().lowercase(Locale.US)
-            } else {
-                lower
-            }
-            val macro = macrosCache.value.firstOrNull { it.name.equals(macroTarget, ignoreCase = true) }
-            if (macro != null) {
-                appendLog("ak> $clean", isCommand = true)
-                executeMacro(macro)
-                return
-            }
-
-            val custom = customCommandsCache.value.firstOrNull { it.trigger.equals(lower, ignoreCase = true) }
-            if (custom != null) {
-                appendLog("ak> $clean -> ${custom.actionCommand}", isCommand = true)
-                runCommand(custom.actionCommand, allowLookup = false)
-                return
-            }
-        }
-
-        appendLog("ak> $clean", isCommand = true)
-
-        when {
-            lower == "help" -> appendLog(
-                "CMDS: apps | widgets | log | search | focus | boot | settings | wifi | bluetooth | torch | lock | clear | locate me | power | open <app> | call <name/num>",
+        viewModelScope.launch {
+            commandExecutor.execute(
+                rawCommand = rawCommand,
+                host = commandHost,
+                customCommands = customCommandsCache.value,
+                macros = macrosCache.value,
+                allowLookup = allowLookup,
             )
-            lower == "clear" -> consoleLog.value = emptyList()
-            lower == "apps" -> _navigationEvents.trySend(HomeNavigationEvent.OpenAppMenu)
-            lower == "widgets" -> _navigationEvents.trySend(HomeNavigationEvent.OpenWidgets)
-            lower == "log" || lower == "notifications" || lower == "system log" -> openSystemLogPanel()
-            lower == "search" -> openUniversalSearch()
-            lower == "boot" -> bootCompletedThisSession.value = false
-            lower == "focus" -> toggleFocusMode()
-            lower == "focus on" -> toggleFocusMode(true)
-            lower == "focus off" -> toggleFocusMode(false)
-            lower == "contacts" -> _navigationEvents.trySend(HomeNavigationEvent.OpenContacts)
-            lower == "settings" -> _navigationEvents.trySend(HomeNavigationEvent.OpenSettings)
-            lower == "keyboard" -> _navigationEvents.trySend(HomeNavigationEvent.OpenKeyboardSetup)
-            lower == "set home" || lower == "default home" -> requestDefaultHomeRole()
-            lower == "lock" -> triggerGesture(GestureAction.LOCK_SCREEN)
-            lower == "wifi" || lower == "wi-fi" -> {
-                if (actionController.openWifiPanel()) {
-                    appendLog("OPENED WI-FI SYSTEM PANEL")
-                } else {
-                    appendLog("WI-FI PANEL UNAVAILABLE", isError = true)
-                }
-            }
-            lower == "bluetooth" || lower == "bt" -> {
-                if (actionController.openBluetoothPanel()) {
-                    appendLog("OPENED BLUETOOTH PANEL")
-                } else {
-                    appendLog("BLUETOOTH SETTINGS UNAVAILABLE", isError = true)
-                }
-            }
-            lower == "torch" || lower == "torch on" || lower == "torch off" -> {
-                val explicit = when (lower) {
-                    "torch on" -> true
-                    "torch off" -> false
-                    else -> null
-                }
-                actionController.toggleTorch(explicit)
-                    .onSuccess { enabled -> appendLog("TORCH -> ${if (enabled) "ON" else "OFF"}") }
-                    .onFailure { err -> appendLog("TORCH ERROR: ${err.message ?: "UNAVAILABLE"}", isError = true) }
-            }
-            lower == "lock apps" -> {
-                val next = !appLockArmed.value
-                appLockArmed.value = next
-                appendLog("APP LOCK GUARD -> ${if (next) "ARMED" else "DISARMED"}")
-            }
-            lower == "locate me" || lower == "locate" -> executeLocateMe()
-            lower == "power" -> {
-                if (actionController.openPowerMenu()) {
-                    appendLog("OPENED SYSTEM POWER MENU")
-                } else {
-                    accessibilityPromptMessage.value = "POWER DIALOG REQUIRES OPTIONAL ACCESSIBILITY"
-                    appendLog("POWER MENU NEEDS OPTIONAL ACCESSIBILITY SERVICE", isError = true)
-                }
-            }
-            lower == "enable power" -> openAccessibilitySettings()
-            lower == "theme console" -> viewModelScope.launch {
-                preferencesManager.setThemeMode(LauncherThemeMode.CONSOLE)
-                appendLog("THEME -> CONSOLE")
-            }
-            lower == "theme grid" -> viewModelScope.launch {
-                preferencesManager.setThemeMode(LauncherThemeMode.GRID)
-                appendLog("THEME -> GRID")
-            }
-            lower == "status" -> {
-                val t = uiState.value.telemetry
-                appendLog("${t.deviceModel} | ${t.androidVersion} (API ${Build.VERSION.SDK_INT}) | BAT ${t.batteryPercent}% | NET ${t.networkLabel}")
-            }
-            lower.startsWith("open ") -> {
-                val appQuery = clean.substring(5).trim()
-                viewModelScope.launch {
-                    val app = appLayoutRepository.installedApps.value.firstOrNull {
-                        it.label.equals(appQuery, ignoreCase = true)
-                    } ?: appLayoutRepository.installedApps.value.firstOrNull {
-                        it.label.startsWith(appQuery, ignoreCase = true)
-                    } ?: appLayoutRepository.installedApps.value.firstOrNull {
-                        it.label.contains(appQuery, ignoreCase = true)
-                    }
-                    if (app != null) {
-                        launchAppWithFocusGuard(
-                            HomeTileEntity(
-                                id = "cmd_open_${app.packageName}",
-                                kind = HomeTileKind.APP,
-                                label = app.label,
-                                packageName = app.packageName,
-                            ),
-                        )
-                    } else {
-                        appendLog("APP NOT FOUND: '$appQuery'", isError = true)
-                    }
-                }
-            }
-            lower.startsWith("call ") -> {
-                val target = clean.substring(5).trim()
-                viewModelScope.launch { executeCall(target) }
-            }
-            else -> {
-                viewModelScope.launch {
-                    val app = appLayoutRepository.installedApps.value.firstOrNull {
-                        it.label.equals(clean, ignoreCase = true)
-                    } ?: appLayoutRepository.installedApps.value.firstOrNull {
-                        it.label.startsWith(clean, ignoreCase = true)
-                    }
-                    if (app != null) {
-                        launchAppWithFocusGuard(
-                            HomeTileEntity(
-                                id = "cmd_direct_${app.packageName}",
-                                kind = HomeTileKind.APP,
-                                label = app.label,
-                                packageName = app.packageName,
-                            ),
-                        )
-                    } else {
-                        appendLog("UNKNOWN CMD '$clean'. TYPE 'help'.", isError = true)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun executeLocateMe() {
-        when (val result = actionController.readLastKnownLocation()) {
-            is LocateResult.Coordinates -> appendLog(
-                String.format(
-                    Locale.US,
-                    "FIX [%s]: %.5f, %.5f (±%.0fm)",
-                    result.provider.uppercase(Locale.US),
-                    result.lat,
-                    result.lon,
-                    result.accuracyM,
-                ),
-            )
-            LocateResult.PermissionRequired -> _navigationEvents.trySend(HomeNavigationEvent.RequestLocationPermission)
-            LocateResult.Unavailable -> appendLog("NO CACHED LOCATION FIX AVAILABLE", isError = true)
-        }
-    }
-
-    private suspend fun executeCall(target: String) {
-        when (val result = actionController.callByQuery(target)) {
-            is CallResult.Dialing -> appendLog("DIALING ${result.displayName} (${result.number})")
-            CallResult.PermissionRequired -> {
-                pendingCallTarget = target
-                _navigationEvents.trySend(HomeNavigationEvent.RequestContactsPermission)
-            }
-            is CallResult.NotFound -> appendLog("CONTACT NOT FOUND: '${result.query}'", isError = true)
         }
     }
 

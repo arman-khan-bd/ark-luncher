@@ -139,8 +139,14 @@ class AppLayoutRepository @Inject constructor(
         val tiles = homeLayoutDao.getAllTilesOnce()
         if (tiles.isEmpty()) {
             seedDefaultLayoutIfEmpty(currentApps)
+            context.getSharedPreferences("ak_migrations", Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean("v105_open_call_seeded", true)
+                .apply()
             return@withLock
         }
+
+        ensureV105CommandTilesOnce(tiles)
 
         tiles.forEach { tile ->
             if (tile.kind == HomeTileKind.APP && tile.packageName != null) {
@@ -192,12 +198,55 @@ class AppLayoutRepository @Inject constructor(
         }
     }
 
+    private suspend fun ensureV105CommandTilesOnce(existingTiles: List<HomeTileEntity>) {
+        val prefs = context.getSharedPreferences("ak_migrations", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("v105_open_call_seeded", false)) return
+        val existingIds = existingTiles.map { it.id }.toSet()
+        val page0Max = existingTiles
+            .filter { !it.isDock && it.folderId == null && it.pageIndex == 0 }
+            .maxOfOrNull { it.positionOrder }
+            ?: -1
+        var nextOrder = page0Max + 1
+        val additions = buildList {
+            if ("cmd_open" !in existingIds) {
+                add(
+                    HomeTileEntity(
+                        id = "cmd_open",
+                        kind = HomeTileKind.COMMAND,
+                        label = "open",
+                        commandId = "open",
+                        pageIndex = 0,
+                        positionOrder = nextOrder++,
+                    ),
+                )
+            }
+            if ("cmd_call" !in existingIds) {
+                add(
+                    HomeTileEntity(
+                        id = "cmd_call",
+                        kind = HomeTileKind.COMMAND,
+                        label = "call",
+                        commandId = "call",
+                        pageIndex = 0,
+                        positionOrder = nextOrder,
+                    ),
+                )
+            }
+        }
+        if (additions.isNotEmpty()) {
+            homeLayoutDao.upsertTiles(additions)
+        }
+        prefs.edit().putBoolean("v105_open_call_seeded", true).apply()
+    }
+
     private suspend fun seedDefaultLayoutIfEmpty(preloadedApps: List<InstalledApp>? = null) {
         if (homeLayoutDao.countTiles() > 0) return
         val apps = preloadedApps ?: queryLaunchableApps()
 
         val defaultCommands = listOf(
             "apps" to "apps",
+            "open" to "open",
+            "call" to "call",
             "settings" to "settings",
             "wifi" to "wi-fi",
             "bluetooth" to "bluetooth",

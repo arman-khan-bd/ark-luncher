@@ -38,6 +38,11 @@ class AkAccessibilityService : AccessibilityService() {
             return service.performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
         }
 
+        fun openSystemQuickSettings(): Boolean {
+            val service = instanceRef.get() ?: return false
+            return service.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+        }
+
         fun isLockScreenSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
 
         fun lockScreen(): Boolean {

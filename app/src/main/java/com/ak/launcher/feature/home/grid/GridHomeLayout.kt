@@ -12,6 +12,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -502,8 +504,11 @@ private fun GridNotchedTile(
         onDispose { dragController.unregisterBounds(HomeDropTarget.Tile(tile.id)) }
     }
     val shape = NotchedCornerShape(topStartCut = 8.dp, bottomEndCut = 8.dp)
+    val interactionSource = remember(tile.id) { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
     val hovered = dragController.hoveredTarget == HomeDropTarget.Tile(tile.id)
     val active = hovered ||
+        isPressed ||
         (tile.commandId == "torch" && torchEnabled) ||
         (tile.commandId == "lock_apps" && appLockArmed)
     val risky = TileVisuals.isRisky(tile)
@@ -528,6 +533,7 @@ private fun GridNotchedTile(
             .homeTileGestures(
                 tile = tile,
                 dragController = dragController,
+                interactionSource = interactionSource,
                 onTap = onTap,
                 onLongPressMenu = onLongPress,
                 onDrop = onDrop,
@@ -539,7 +545,11 @@ private fun GridNotchedTile(
         Text(
             text = TileVisuals.subTagFor(tile, torchEnabled, appLockArmed),
             style = styles.consoleCaption.copy(fontSize = 8.sp, lineHeight = 9.sp),
-            color = if (risky) AkColors.Red else AkColors.SoftCyan,
+            color = when {
+                risky -> AkColors.Red
+                active -> AkColors.Cyan
+                else -> AkColors.SoftCyan
+            },
             maxLines = 1,
         )
         Icon(
@@ -555,7 +565,11 @@ private fun GridNotchedTile(
         Text(
             text = tile.label,
             style = styles.menuItem.copy(fontSize = 11.sp, lineHeight = 13.sp),
-            color = if (risky) AkColors.Red else AkColors.Text,
+            color = when {
+                risky -> AkColors.Red
+                isPressed -> AkColors.Cyan
+                else -> AkColors.Text
+            },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,

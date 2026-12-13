@@ -9,6 +9,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,21 +28,43 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.AirplanemodeActive
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Brightness6
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.FlashlightOn
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SignalCellularAlt
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.WifiTethering
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -69,30 +94,61 @@ import com.ak.launcher.core.designsystem.components.AkCommandRow
 import com.ak.launcher.core.designsystem.components.AkFramedPanel
 import com.ak.launcher.core.designsystem.components.AkSearchBox
 import com.ak.launcher.core.designsystem.components.AkWindowTitleBar
+import com.ak.launcher.core.system.DeviceTelemetry
+import com.ak.launcher.feature.widgets.data.MediaControlState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Pull-down notification & quick control panel titled "System log".
+ * Full custom System & Notification Shade overlay titled "System log".
+ * Replaces relying solely on the OS panel by integrating expanded quick-settings tiles,
+ * brightness + auto-brightness, multi-stream audio mixer, live media controls, and
+ * rich filterable / expandable notifications.
  */
 @Composable
 fun NotificationPanelSheet(
+    telemetry: DeviceTelemetry,
     listenerAccessEnabled: Boolean,
     groups: List<AppNotificationGroup>,
+    filterTab: NotificationFilterTab,
+    mutedPackages: Set<String>,
+    summary: NotificationShadeSummary,
     torchEnabled: Boolean,
     controlsSnapshot: SystemControlsSnapshot,
+    mediaState: MediaControlState,
     showSliders: Boolean = true,
     onClose: () -> Unit,
     onToggleTorch: () -> Unit,
     onToggleDnd: () -> Unit,
     onToggleRotation: () -> Unit,
+    onCycleRingerMode: () -> Unit,
+    onToggleAutoBrightness: () -> Unit,
     onOpenWifi: () -> Unit,
     onOpenBluetooth: () -> Unit,
+    onOpenMobileData: () -> Unit,
+    onOpenLocation: () -> Unit,
+    onOpenBatterySaver: () -> Unit,
+    onOpenAirplaneMode: () -> Unit,
+    onOpenHotspot: () -> Unit,
+    onOpenSystemSettings: () -> Unit,
+    onOpenSystemQsShade: () -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onGrantWriteSettings: () -> Unit,
     onVolumeChange: (Float) -> Unit,
+    onRingVolumeChange: (Float) -> Unit,
+    onNotificationVolumeChange: (Float) -> Unit,
+    onAlarmVolumeChange: (Float) -> Unit,
+    onMediaPrev: () -> Unit,
+    onMediaPlayPause: () -> Unit,
+    onMediaNext: () -> Unit,
+    onSelectFilterTab: (NotificationFilterTab) -> Unit,
+    onToggleMutePackage: (String) -> Unit,
+    onClearMutedPackages: () -> Unit,
+    onOpenAppNotificationSettings: (String) -> Unit,
+    onTriggerNotificationAction: (NotificationButtonAction) -> Unit,
+    onCopyNotificationText: (NotificationEntryModel) -> Unit,
     onOpenListenerSettings: () -> Unit,
     onOpenNotification: (NotificationEntryModel) -> Unit,
     onDismissNotification: (String) -> Unit,
@@ -103,190 +159,304 @@ fun NotificationPanelSheet(
     val context = LocalContext.current
     val activity = context as? Activity
     val styles = LocalAkTextStyles.current
-    val totalCount = groups.sumOf { it.entries.size }
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.US) }
+
+    var qsExpanded by remember { mutableStateOf(false) }
+    var audioMixerExpanded by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(AkColors.Background.copy(alpha = 0.94f))
+            .background(AkColors.Background.copy(alpha = 0.95f))
             .systemBarsPadding()
             .imePadding()
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         // Title bar: "System log"
         AkWindowTitleBar(
             title = "System log",
-            statusTag = if (listenerAccessEnabled) "$totalCount ACTIVE" else "ACCESS OFF",
+            statusTag = if (listenerAccessEnabled) "${summary.totalCount} ACTIVE" else "ACCESS OFF",
             active = true,
             trailingActionIcon = Icons.Outlined.Close,
             onTrailingAction = onClose,
         )
 
-        // Quick Control Tiles: Torch, DND, Rotation, Wi-Fi, Bluetooth
+        // System status header strip + QS / Android Settings quick shortcuts
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PanelControlTile(
-                label = "Torch",
-                icon = Icons.Outlined.FlashlightOn,
-                active = torchEnabled,
-                onClick = onToggleTorch,
-                modifier = Modifier.weight(1f),
-            )
-            PanelControlTile(
-                label = "DND",
-                icon = Icons.Outlined.DoNotDisturbOn,
-                active = controlsSnapshot.dndEnabled,
-                onClick = onToggleDnd,
-                modifier = Modifier.weight(1f),
-            )
-            PanelControlTile(
-                label = "Rotate",
-                icon = Icons.Outlined.ScreenRotation,
-                active = controlsSnapshot.autoRotateEnabled,
-                onClick = onToggleRotation,
-                modifier = Modifier.weight(1f),
-            )
-            PanelControlTile(
-                label = "Wi-Fi",
-                icon = Icons.Outlined.Wifi,
-                active = false,
-                onClick = onOpenWifi,
-                modifier = Modifier.weight(1f),
-            )
-            PanelControlTile(
-                label = "BT",
-                icon = Icons.Outlined.Bluetooth,
-                active = false,
-                onClick = onOpenBluetooth,
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        // Bar-style Brightness & Volume Sliders
-        if (showSliders) {
-            AkFramedPanel(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = 10.dp,
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BarSliderRow(
-                        label = "BRIGHTNESS",
-                        icon = Icons.Outlined.Brightness6,
-                        value = controlsSnapshot.brightnessFraction,
-                        trailingTag = if (controlsSnapshot.canWriteSystemSettings) {
-                            "${(controlsSnapshot.brightnessFraction * 100).roundToInt()}%"
-                        } else {
-                            "LOCAL // SYS"
-                        },
-                        onTrailingTagClick = if (controlsSnapshot.canWriteSystemSettings) null else onGrantWriteSettings,
-                        onValueChange = { next ->
-                            activity?.window?.let { win ->
-                                val params = win.attributes
-                                params.screenBrightness = next.coerceIn(0.02f, 1f)
-                                win.attributes = params
-                            }
-                            onBrightnessChange(next)
-                        },
-                    )
-
-                    BarSliderRow(
-                        label = "VOLUME",
-                        icon = Icons.AutoMirrored.Outlined.VolumeUp,
-                        value = controlsSnapshot.volumeFraction,
-                        trailingTag = "${(controlsSnapshot.volumeFraction * 100).roundToInt()}%",
-                        onTrailingTagClick = null,
-                        onValueChange = onVolumeChange,
-                    )
-                }
-            }
-        }
-
-        // Header row for grouped notifications + Clear All
-        Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(0.8.dp, AkColors.LineSubtle, NotchedCornerShape(6.dp, 0.dp, 6.dp, 0.dp))
+                .background(AkColors.PanelTranslucent)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val timeStr = remember(telemetry.hour, telemetry.minute) {
+                String.format(Locale.US, "%02d:%02d", telemetry.hour, telemetry.minute)
+            }
             Text(
-                text = "NOTIFICATION STREAM",
-                style = styles.consoleCaption,
+                text = "$timeStr // BAT ${telemetry.batteryPercent}%${if (telemetry.isCharging) "+" else ""} // ${telemetry.networkLabel}",
+                style = styles.consoleCaption.copy(fontSize = 10.sp),
                 color = AkColors.SoftCyan,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            if (listenerAccessEnabled && totalCount > 0) {
-                Row(
-                    modifier = Modifier
-                        .border(0.8.dp, AkColors.Red, NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp))
-                        .clickable(onClick = onClearAll)
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DeleteSweep,
-                        contentDescription = "Clear all notifications",
-                        tint = AkColors.Red,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Text(
-                        text = "CLEAR ALL",
-                        style = styles.consoleCaption,
-                        color = AkColors.Red,
-                    )
-                }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SmallHudBadge(
+                    label = if (qsExpanded) "COMPACT" else "ALL QS",
+                    active = qsExpanded,
+                    icon = if (qsExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    onClick = { qsExpanded = !qsExpanded },
+                )
+                SmallHudBadge(
+                    label = "OS QS",
+                    active = false,
+                    icon = Icons.Outlined.Tune,
+                    onClick = onOpenSystemQsShade,
+                )
+                SmallHudBadge(
+                    label = "SYS",
+                    active = false,
+                    icon = Icons.Outlined.Settings,
+                    onClick = onOpenSystemSettings,
+                )
             }
         }
 
-        // Notifications list or optional permission card
-        if (!listenerAccessEnabled) {
-            AkFramedPanel(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = "Notification listener access is optional and currently off.",
-                        style = styles.consoleLine,
-                        color = AkColors.Text,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    AkCommandRow(
-                        command = "Enable Notification Access in Android Settings",
-                        metaTag = "OPTIONAL",
-                        leadingIcon = Icons.Outlined.Notifications,
-                        active = true,
-                        onClick = onOpenListenerSettings,
-                    )
+        // Scrollable Unified Quick Settings + System Sliders + Media + Notification Feed
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(key = "qs_tiles") {
+                QuickSettingsTileSection(
+                    expanded = qsExpanded,
+                    torchEnabled = torchEnabled,
+                    controls = controlsSnapshot,
+                    onToggleTorch = onToggleTorch,
+                    onToggleDnd = onToggleDnd,
+                    onToggleRotation = onToggleRotation,
+                    onCycleRingerMode = onCycleRingerMode,
+                    onOpenWifi = onOpenWifi,
+                    onOpenBluetooth = onOpenBluetooth,
+                    onOpenMobileData = onOpenMobileData,
+                    onOpenLocation = onOpenLocation,
+                    onOpenBatterySaver = onOpenBatterySaver,
+                    onOpenAirplaneMode = onOpenAirplaneMode,
+                    onOpenHotspot = onOpenHotspot,
+                    onOpenSystemSettings = onOpenSystemSettings,
+                )
+            }
+
+            if (showSliders) {
+                item(key = "system_sliders") {
+                    AkFramedPanel(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = 10.dp,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            BarSliderRow(
+                                label = "BRIGHTNESS",
+                                icon = Icons.Outlined.Brightness6,
+                                value = controlsSnapshot.brightnessFraction,
+                                trailingTag = "${(controlsSnapshot.brightnessFraction * 100).roundToInt()}%",
+                                secondaryTag = if (controlsSnapshot.autoBrightnessEnabled) {
+                                    "AUTO ON"
+                                } else if (controlsSnapshot.canWriteSystemSettings) {
+                                    "AUTO"
+                                } else {
+                                    "SYS"
+                                },
+                                secondaryActive = controlsSnapshot.autoBrightnessEnabled,
+                                onSecondaryTagClick = {
+                                    if (controlsSnapshot.canWriteSystemSettings) {
+                                        onToggleAutoBrightness()
+                                    } else {
+                                        onGrantWriteSettings()
+                                    }
+                                },
+                                onValueChange = { next ->
+                                    activity?.window?.let { win ->
+                                        val params = win.attributes
+                                        params.screenBrightness = next.coerceIn(0.02f, 1f)
+                                        win.attributes = params
+                                    }
+                                    onBrightnessChange(next)
+                                },
+                            )
+
+                            BarSliderRow(
+                                label = "MEDIA VOL",
+                                icon = Icons.AutoMirrored.Outlined.VolumeUp,
+                                value = controlsSnapshot.volumeFraction,
+                                trailingTag = "${(controlsSnapshot.volumeFraction * 100).roundToInt()}%",
+                                secondaryTag = if (audioMixerExpanded) "MIXER ▴" else "MIXER ▾",
+                                secondaryActive = audioMixerExpanded,
+                                onSecondaryTagClick = { audioMixerExpanded = !audioMixerExpanded },
+                                onValueChange = onVolumeChange,
+                            )
+
+                            if (audioMixerExpanded) {
+                                BarSliderRow(
+                                    label = "RING (${controlsSnapshot.ringerMode.label})",
+                                    icon = when (controlsSnapshot.ringerMode) {
+                                        AkRingerMode.NORMAL -> Icons.Outlined.NotificationsActive
+                                        AkRingerMode.VIBRATE -> Icons.Outlined.Vibration
+                                        AkRingerMode.SILENT -> Icons.AutoMirrored.Outlined.VolumeOff
+                                    },
+                                    value = controlsSnapshot.ringVolumeFraction,
+                                    trailingTag = "${(controlsSnapshot.ringVolumeFraction * 100).roundToInt()}%",
+                                    onValueChange = onRingVolumeChange,
+                                )
+                                BarSliderRow(
+                                    label = "NOTIFY VOL",
+                                    icon = Icons.Outlined.Notifications,
+                                    value = controlsSnapshot.notificationVolumeFraction,
+                                    trailingTag = "${(controlsSnapshot.notificationVolumeFraction * 100).roundToInt()}%",
+                                    onValueChange = onNotificationVolumeChange,
+                                )
+                                BarSliderRow(
+                                    label = "ALARM VOL",
+                                    icon = Icons.Outlined.Alarm,
+                                    value = controlsSnapshot.alarmVolumeFraction,
+                                    trailingTag = "${(controlsSnapshot.alarmVolumeFraction * 100).roundToInt()}%",
+                                    onValueChange = onAlarmVolumeChange,
+                                )
+                            }
+                        }
+                    }
                 }
             }
-        } else if (groups.isEmpty()) {
-            AkFramedPanel(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            ) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "NO ACTIVE SYSTEM NOTIFICATIONS",
-                        style = styles.consoleLine,
-                        color = AkColors.TextMuted,
-                    )
+
+            item(key = "media_strip") {
+                MediaTransportStrip(
+                    mediaState = mediaState,
+                    onPrev = onMediaPrev,
+                    onPlayPause = onMediaPlayPause,
+                    onNext = onMediaNext,
+                )
+            }
+
+            item(key = "notif_stream_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "NOTIFICATION STREAM",
+                            style = styles.consoleCaption,
+                            color = AkColors.SoftCyan,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (mutedPackages.isNotEmpty()) {
+                                SmallHudBadge(
+                                    label = "UNMUTE (${mutedPackages.size})",
+                                    active = false,
+                                    isRisky = true,
+                                    icon = Icons.Outlined.NotificationsActive,
+                                    onClick = onClearMutedPackages,
+                                )
+                            }
+                            if (listenerAccessEnabled && summary.totalCount > 0) {
+                                Row(
+                                    modifier = Modifier
+                                        .border(0.8.dp, AkColors.Red, NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp))
+                                        .clickable(onClick = onClearAll)
+                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteSweep,
+                                        contentDescription = "Clear all notifications",
+                                        tint = AkColors.Red,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = "CLEAR ALL",
+                                        style = styles.consoleCaption,
+                                        color = AkColors.Red,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        NotificationFilterTab.entries.forEach { tab ->
+                            val count = when (tab) {
+                                NotificationFilterTab.ALL -> summary.totalCount
+                                NotificationFilterTab.REPLIES -> summary.repliesCount
+                                NotificationFilterTab.ONGOING -> summary.ongoingCount
+                            }
+                            SmallHudBadge(
+                                label = "${tab.label} ($count)",
+                                active = filterTab == tab,
+                                onClick = { onSelectFilterTab(tab) },
+                            )
+                        }
+                    }
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+
+            if (!listenerAccessEnabled) {
+                item(key = "listener_access_card") {
+                    AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Notification listener access is optional and currently off. System controls above remain active.",
+                                style = styles.consoleLine,
+                                color = AkColors.Text,
+                            )
+                            AkCommandRow(
+                                command = "Enable Notification Access in Android Settings",
+                                metaTag = "OPTIONAL",
+                                leadingIcon = Icons.Outlined.Notifications,
+                                active = true,
+                                onClick = onOpenListenerSettings,
+                            )
+                        }
+                    }
+                }
+            } else if (groups.isEmpty()) {
+                item(key = "empty_notifications") {
+                    AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 22.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = when (filterTab) {
+                                    NotificationFilterTab.ALL -> "NO ACTIVE SYSTEM NOTIFICATIONS"
+                                    NotificationFilterTab.REPLIES -> "NO REPLY-ENABLED NOTIFICATIONS"
+                                    NotificationFilterTab.ONGOING -> "NO ONGOING / MEDIA NOTIFICATIONS"
+                                },
+                                style = styles.consoleLine,
+                                color = AkColors.TextMuted,
+                            )
+                        }
+                    }
+                }
+            } else {
                 items(groups, key = { it.packageName }) { group ->
                     AppNotificationGroupCard(
                         group = group,
@@ -294,6 +464,10 @@ fun NotificationPanelSheet(
                         onOpenEntry = onOpenNotification,
                         onDismiss = onDismissNotification,
                         onReply = onInlineReply,
+                        onTriggerAction = onTriggerNotificationAction,
+                        onCopyEntry = onCopyNotificationText,
+                        onMuteApp = { onToggleMutePackage(group.packageName) },
+                        onAppNotifSettings = { onOpenAppNotificationSettings(group.packageName) },
                     )
                 }
             }
@@ -327,24 +501,122 @@ fun NotificationPanelSheet(
     }
 }
 
+private data class QsTileSpec(
+    val label: String,
+    val icon: ImageVector,
+    val active: Boolean,
+    val risky: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+@Composable
+private fun QuickSettingsTileSection(
+    expanded: Boolean,
+    torchEnabled: Boolean,
+    controls: SystemControlsSnapshot,
+    onToggleTorch: () -> Unit,
+    onToggleDnd: () -> Unit,
+    onToggleRotation: () -> Unit,
+    onCycleRingerMode: () -> Unit,
+    onOpenWifi: () -> Unit,
+    onOpenBluetooth: () -> Unit,
+    onOpenMobileData: () -> Unit,
+    onOpenLocation: () -> Unit,
+    onOpenBatterySaver: () -> Unit,
+    onOpenAirplaneMode: () -> Unit,
+    onOpenHotspot: () -> Unit,
+    onOpenSystemSettings: () -> Unit,
+) {
+    val ringerIcon = when (controls.ringerMode) {
+        AkRingerMode.NORMAL -> Icons.AutoMirrored.Outlined.VolumeUp
+        AkRingerMode.VIBRATE -> Icons.Outlined.Vibration
+        AkRingerMode.SILENT -> Icons.AutoMirrored.Outlined.VolumeOff
+    }
+
+    val allTiles = listOf(
+        QsTileSpec("Wi-Fi", Icons.Outlined.Wifi, active = controls.wifiEnabled, onClick = onOpenWifi),
+        QsTileSpec("BT", Icons.Outlined.Bluetooth, active = controls.bluetoothEnabled, onClick = onOpenBluetooth),
+        QsTileSpec("Torch", Icons.Outlined.FlashlightOn, active = torchEnabled, onClick = onToggleTorch),
+        QsTileSpec("DND", Icons.Outlined.DoNotDisturbOn, active = controls.dndEnabled, onClick = onToggleDnd),
+        QsTileSpec(controls.ringerMode.label, ringerIcon, active = controls.ringerMode != AkRingerMode.NORMAL, onClick = onCycleRingerMode),
+        QsTileSpec("Data", Icons.Outlined.SignalCellularAlt, active = controls.mobileDataEnabled, onClick = onOpenMobileData),
+        QsTileSpec("Rotate", Icons.Outlined.ScreenRotation, active = controls.autoRotateEnabled, onClick = onToggleRotation),
+        QsTileSpec("Location", Icons.Outlined.LocationOn, active = controls.locationEnabled, onClick = onOpenLocation),
+        QsTileSpec("Bat Save", Icons.Outlined.BatterySaver, active = controls.batterySaverEnabled, onClick = onOpenBatterySaver),
+        QsTileSpec("Airplane", Icons.Outlined.AirplanemodeActive, active = controls.airplaneModeEnabled, risky = controls.airplaneModeEnabled, onClick = onOpenAirplaneMode),
+        QsTileSpec("Hotspot", Icons.Outlined.WifiTethering, active = false, onClick = onOpenHotspot),
+        QsTileSpec("Settings", Icons.Outlined.Settings, active = false, onClick = onOpenSystemSettings),
+    )
+
+    if (!expanded) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            allTiles.take(5).forEach { tile ->
+                PanelControlTile(
+                    label = tile.label,
+                    icon = tile.icon,
+                    active = tile.active,
+                    risky = tile.risky,
+                    onClick = tile.onClick,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            allTiles.chunked(4).forEach { rowTiles ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    rowTiles.forEach { tile ->
+                        PanelControlTile(
+                            label = tile.label,
+                            icon = tile.icon,
+                            active = tile.active,
+                            risky = tile.risky,
+                            onClick = tile.onClick,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat(4 - rowTiles.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun PanelControlTile(
     label: String,
     icon: ImageVector,
     active: Boolean,
+    risky: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val styles = LocalAkTextStyles.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val highlighted = active || isPressed
     val shape = NotchedCornerShape(topStartCut = 7.dp, bottomEndCut = 7.dp)
+    val accentColor = if (risky) AkColors.Red else AkColors.Cyan
 
     Column(
         modifier = modifier
-            .akActiveGlow(active = active, color = AkColors.Cyan, cornerCut = 7.dp)
+            .akActiveGlow(active = highlighted, color = accentColor, cornerCut = 7.dp)
             .clip(shape)
-            .background(if (active) AkColors.NavyTranslucent else AkColors.PanelTranslucent, shape)
-            .border(1.dp, if (active) AkColors.Cyan else AkColors.Line, shape)
-            .clickable(onClick = onClick)
+            .background(if (highlighted) AkColors.NavyTranslucent else AkColors.PanelTranslucent, shape)
+            .border(1.dp, if (highlighted) accentColor else AkColors.Line, shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
             .padding(vertical = 8.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -352,13 +624,162 @@ private fun PanelControlTile(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (active) AkColors.Cyan else AkColors.SoftCyan,
+            tint = if (highlighted) accentColor else AkColors.SoftCyan,
             modifier = Modifier.size(18.dp),
         )
         Text(
             text = label,
             style = styles.consoleCaption.copy(fontSize = 10.sp),
-            color = if (active) AkColors.Cyan else AkColors.Text,
+            color = if (highlighted) accentColor else AkColors.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun MediaTransportStrip(
+    mediaState: MediaControlState,
+    onPrev: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+) {
+    val styles = LocalAkTextStyles.current
+    AkFramedPanel(modifier = Modifier.fillMaxWidth(), contentPadding = 8.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.MusicNote,
+                    contentDescription = "Media",
+                    tint = if (mediaState.isPlaying) AkColors.Cyan else AkColors.SoftCyan,
+                    modifier = Modifier.size(18.dp),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = mediaState.title?.takeIf { it.isNotBlank() } ?: "NO ACTIVE MEDIA",
+                        style = styles.menuItem.copy(fontSize = 13.sp),
+                        color = AkColors.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = when {
+                            !mediaState.artist.isNullOrBlank() -> mediaState.artist
+                            !mediaState.hasSessionAccess -> "GRANT NOTIFICATION ACCESS FOR TRACK META"
+                            mediaState.isPlaying -> "PLAYING"
+                            else -> "MEDIA TRANSPORT READY"
+                        },
+                        style = styles.consoleCaption.copy(fontSize = 10.sp),
+                        color = AkColors.SoftCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MediaIconButton(icon = Icons.Outlined.SkipPrevious, desc = "Previous", active = false, onClick = onPrev)
+                MediaIconButton(
+                    icon = if (mediaState.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    desc = "Play or Pause",
+                    active = mediaState.isPlaying,
+                    onClick = onPlayPause,
+                )
+                MediaIconButton(icon = Icons.Outlined.SkipNext, desc = "Next", active = false, onClick = onNext)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaIconButton(
+    icon: ImageVector,
+    desc: String,
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val highlighted = active || isPressed
+    val shape = NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp)
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(shape)
+            .background(if (highlighted) AkColors.NavyTranslucent else AkColors.Panel, shape)
+            .border(0.9.dp, if (highlighted) AkColors.Cyan else AkColors.Line, shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = desc,
+            tint = if (highlighted) AkColors.Cyan else AkColors.Text,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun SmallHudBadge(
+    label: String,
+    active: Boolean,
+    isRisky: Boolean = false,
+    icon: ImageVector? = null,
+    onClick: () -> Unit,
+) {
+    val styles = LocalAkTextStyles.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val highlighted = active || isPressed
+    val accent = when {
+        isRisky -> AkColors.Red
+        highlighted -> AkColors.Cyan
+        else -> AkColors.Line
+    }
+    val textColor = when {
+        isRisky -> AkColors.Red
+        highlighted -> AkColors.Cyan
+        else -> AkColors.SoftCyan
+    }
+    val shape = NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(if (highlighted) AkColors.NavyTranslucent else AkColors.Panel, shape)
+            .border(0.8.dp, accent, shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = textColor,
+                modifier = Modifier.size(11.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = styles.consoleCaption.copy(fontSize = 9.sp),
+            color = textColor,
             maxLines = 1,
         )
     }
@@ -370,7 +791,9 @@ private fun BarSliderRow(
     icon: ImageVector,
     value: Float,
     trailingTag: String,
-    onTrailingTagClick: (() -> Unit)?,
+    secondaryTag: String? = null,
+    secondaryActive: Boolean = false,
+    onSecondaryTagClick: (() -> Unit)? = null,
     onValueChange: (Float) -> Unit,
 ) {
     val styles = LocalAkTextStyles.current
@@ -398,22 +821,30 @@ private fun BarSliderRow(
                     color = AkColors.SoftCyan,
                 )
             }
-            Text(
-                text = trailingTag,
-                style = styles.consoleCaption,
-                color = if (onTrailingTagClick != null) AkColors.Cyan else AkColors.Text,
-                modifier = if (onTrailingTagClick != null) {
-                    Modifier
-                        .border(0.8.dp, AkColors.Cyan)
-                        .clickable(onClick = onTrailingTagClick)
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                } else {
-                    Modifier
-                },
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = trailingTag,
+                    style = styles.consoleCaption,
+                    color = AkColors.Text,
+                )
+                if (secondaryTag != null && onSecondaryTagClick != null) {
+                    Text(
+                        text = secondaryTag,
+                        style = styles.consoleCaption.copy(fontSize = 9.sp),
+                        color = if (secondaryActive) AkColors.Cyan else AkColors.SoftCyan,
+                        modifier = Modifier
+                            .background(if (secondaryActive) AkColors.NavyTranslucent else AkColors.Panel)
+                            .border(0.8.dp, if (secondaryActive) AkColors.Cyan else AkColors.Line)
+                            .clickable(onClick = onSecondaryTagClick)
+                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                    )
+                }
+            }
         }
 
-        // Interactive bar-style segmented slider
         var widthPx by remember { mutableFloatStateOf(1f) }
         Canvas(
             modifier = Modifier
@@ -466,6 +897,10 @@ private fun AppNotificationGroupCard(
     onOpenEntry: (NotificationEntryModel) -> Unit,
     onDismiss: (String) -> Unit,
     onReply: (NotificationEntryModel, String) -> Unit,
+    onTriggerAction: (NotificationButtonAction) -> Unit,
+    onCopyEntry: (NotificationEntryModel) -> Unit,
+    onMuteApp: () -> Unit,
+    onAppNotifSettings: () -> Unit,
 ) {
     val styles = LocalAkTextStyles.current
 
@@ -477,6 +912,7 @@ private fun AppNotificationGroupCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -498,14 +934,33 @@ private fun AppNotificationGroupCard(
                         text = group.appName.uppercase(Locale.US),
                         style = styles.menuItem,
                         color = AkColors.Cyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
-                Text(
-                    text = timeFormatter.format(Date(group.latestPostTimeMs)),
-                    style = styles.consoleCaption,
-                    color = AkColors.SoftCyan,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SmallHudBadge(
+                        label = "MUTE",
+                        active = false,
+                        icon = Icons.Outlined.NotificationsOff,
+                        onClick = onMuteApp,
+                    )
+                    SmallHudBadge(
+                        label = "SET",
+                        active = false,
+                        icon = Icons.Outlined.Settings,
+                        onClick = onAppNotifSettings,
+                    )
+                    Text(
+                        text = timeFormatter.format(Date(group.latestPostTimeMs)),
+                        style = styles.consoleCaption,
+                        color = AkColors.SoftCyan,
+                    )
+                }
             }
 
             HorizontalDivider(thickness = 0.75.dp, color = AkColors.LineSubtle)
@@ -517,6 +972,8 @@ private fun AppNotificationGroupCard(
                     onOpen = { onOpenEntry(entry) },
                     onDismiss = { onDismiss(entry.key) },
                     onReply = { text -> onReply(entry, text) },
+                    onTriggerAction = onTriggerAction,
+                    onCopy = { onCopyEntry(entry) },
                 )
             }
         }
@@ -530,13 +987,17 @@ private fun NotificationEntryRow(
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
     onReply: (String) -> Unit,
+    onTriggerAction: (NotificationButtonAction) -> Unit,
+    onCopy: () -> Unit,
 ) {
     val styles = LocalAkTextStyles.current
     var dragOffsetX by remember(entry.key) { mutableFloatStateOf(0f) }
     var replying by remember(entry.key) { mutableStateOf(false) }
+    var expanded by remember(entry.key) { mutableStateOf(false) }
     var replyDraft by remember(entry.key) { mutableStateOf("") }
 
     val shape = NotchedCornerShape(topStartCut = 6.dp, bottomEndCut = 6.dp)
+    val canExpand = entry.textLines.isNotEmpty() || entry.text.length > 90
 
     Column(
         modifier = Modifier
@@ -564,64 +1025,142 @@ private fun NotificationEntryRow(
             }
             .clickable(onClick = onOpen)
             .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = entry.title,
-                style = styles.menuItem.copy(fontSize = 14.sp),
-                color = AkColors.Text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = timeText,
-                style = styles.consoleCaption.copy(fontSize = 10.sp),
-                color = AkColors.SoftCyan,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = entry.title,
+                    style = styles.menuItem.copy(fontSize = 14.sp),
+                    color = AkColors.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (entry.subText.isNotEmpty()) {
+                    Text(
+                        text = entry.subText,
+                        style = styles.consoleCaption.copy(fontSize = 9.sp),
+                        color = AkColors.Cyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (entry.isOngoing) {
+                    Text(
+                        text = "PIN",
+                        style = styles.consoleCaption.copy(fontSize = 8.sp),
+                        color = AkColors.Cyan,
+                        modifier = Modifier
+                            .border(0.6.dp, AkColors.Line)
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+                Text(
+                    text = timeText,
+                    style = styles.consoleCaption.copy(fontSize = 10.sp),
+                    color = AkColors.SoftCyan,
+                )
+            }
         }
 
-        if (entry.text.isNotEmpty()) {
+        if (entry.progressMax > 0 || entry.progressIndeterminate) {
+            if (entry.progressIndeterminate) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
+                    color = AkColors.Cyan,
+                    trackColor = AkColors.Panel,
+                )
+            } else {
+                val frac = (entry.progress.toFloat() / entry.progressMax.coerceAtLeast(1)).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { frac },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp),
+                    color = AkColors.Cyan,
+                    trackColor = AkColors.Panel,
+                )
+            }
+        }
+
+        if (expanded && entry.textLines.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                entry.textLines.take(6).forEach { line ->
+                    Text(
+                        text = line,
+                        style = styles.consoleLine.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                        color = AkColors.SoftCyan,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        } else if (entry.text.isNotEmpty()) {
             Text(
                 text = entry.text,
                 style = styles.consoleLine.copy(fontSize = 12.sp, lineHeight = 16.sp),
                 color = AkColors.SoftCyan,
-                maxLines = 3,
+                maxLines = if (expanded) 10 else 3,
                 overflow = TextOverflow.Ellipsis,
             )
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            entry.buttonActions.forEach { action ->
+                SmallHudBadge(
+                    label = action.label.uppercase(Locale.US),
+                    active = false,
+                    onClick = { onTriggerAction(action) },
+                )
+            }
+
             if (entry.replyAction != null) {
-                Row(
-                    modifier = Modifier
-                        .border(0.8.dp, AkColors.Cyan)
-                        .clickable { replying = !replying }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Reply,
-                        contentDescription = "Reply",
-                        tint = AkColors.Cyan,
-                        modifier = Modifier.size(12.dp),
-                    )
-                    Text(
-                        text = entry.replyAction.label.uppercase(Locale.US),
-                        style = styles.consoleCaption.copy(fontSize = 9.sp),
-                        color = AkColors.Cyan,
-                    )
-                }
+                SmallHudBadge(
+                    label = entry.replyAction.label.uppercase(Locale.US),
+                    active = replying,
+                    icon = Icons.AutoMirrored.Outlined.Reply,
+                    onClick = { replying = !replying },
+                )
+            }
+
+            if (canExpand) {
+                SmallHudBadge(
+                    label = if (expanded) "LESS" else "MORE",
+                    active = expanded,
+                    onClick = { expanded = !expanded },
+                )
+            }
+
+            SmallHudBadge(
+                label = "COPY",
+                active = false,
+                icon = Icons.Outlined.ContentCopy,
+                onClick = onCopy,
+            )
+
+            if (entry.isClearable) {
+                SmallHudBadge(
+                    label = "CLR",
+                    active = false,
+                    onClick = onDismiss,
+                )
             }
         }
 

@@ -8,6 +8,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -332,8 +335,11 @@ private fun ConsoleTileRow(
         onDispose { dragController.unregisterBounds(HomeDropTarget.Tile(tile.id)) }
     }
     val shape = NotchedCornerShape(topStartCut = 8.dp, bottomEndCut = 8.dp)
+    val interactionSource = remember(tile.id) { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
     val hovered = dragController.hoveredTarget == HomeDropTarget.Tile(tile.id)
     val active = hovered ||
+        isPressed ||
         (tile.commandId == "torch" && torchEnabled) ||
         (tile.commandId == "lock_apps" && appLockArmed)
     val risky = TileVisuals.isRisky(tile)
@@ -357,6 +363,7 @@ private fun ConsoleTileRow(
             .homeTileGestures(
                 tile = tile,
                 dragController = dragController,
+                interactionSource = interactionSource,
                 onTap = onTap,
                 onLongPressMenu = onLongPress,
                 onDrop = onDrop,
@@ -378,7 +385,11 @@ private fun ConsoleTileRow(
         Text(
             text = tile.label,
             style = styles.menuItem,
-            color = if (risky) AkColors.Red else AkColors.Text,
+            color = when {
+                risky -> AkColors.Red
+                isPressed -> AkColors.Cyan
+                else -> AkColors.Text
+            },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -386,7 +397,11 @@ private fun ConsoleTileRow(
         Text(
             text = TileVisuals.subTagFor(tile, torchEnabled, appLockArmed),
             style = styles.consoleCaption,
-            color = if (risky) AkColors.Red else AkColors.SoftCyan,
+            color = when {
+                risky -> AkColors.Red
+                active -> AkColors.Cyan
+                else -> AkColors.SoftCyan
+            },
             maxLines = 1,
         )
     }

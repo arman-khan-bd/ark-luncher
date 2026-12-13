@@ -1,8 +1,10 @@
 package com.ak.launcher.feature.home.shared
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Launch
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bluetooth
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.FlashlightOn
 import androidx.compose.material.icons.outlined.Folder
@@ -11,6 +13,7 @@ import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.ak.launcher.core.database.entity.HomeTileEntity
@@ -22,6 +25,9 @@ object TileVisuals {
         if (tile.kind == HomeTileKind.APP) return Icons.Outlined.Apps
         return when (tile.commandId) {
             "apps" -> Icons.Outlined.Apps
+            "open" -> Icons.AutoMirrored.Outlined.Launch
+            "call" -> Icons.Outlined.Call
+            "widgets" -> Icons.Outlined.Widgets
             "settings" -> Icons.Outlined.Settings
             "wifi" -> Icons.Outlined.Wifi
             "bluetooth" -> Icons.Outlined.Bluetooth

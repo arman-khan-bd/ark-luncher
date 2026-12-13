@@ -2,6 +2,8 @@ package com.ak.launcher.feature.home.shared
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +14,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,7 +78,10 @@ fun HomeDockBar(
                 DisposableEffect(tile.id) {
                     onDispose { dragController.unregisterBounds(HomeDropTarget.Tile(tile.id)) }
                 }
-                val active = (tile.commandId == "torch" && torchEnabled) ||
+                val interactionSource = remember(tile.id) { MutableInteractionSource() }
+                val isPressed by interactionSource.collectIsPressedAsState()
+                val active = isPressed ||
+                    (tile.commandId == "torch" && torchEnabled) ||
                     (tile.commandId == "lock_apps" && appLockArmed) ||
                     dragController.hoveredTarget == HomeDropTarget.Tile(tile.id)
                 val risky = TileVisuals.isRisky(tile)
@@ -89,7 +96,10 @@ fun HomeDockBar(
                             cornerCut = 6.dp,
                         )
                         .clip(tileShape)
-                        .background(AkColors.PanelTranslucent, tileShape)
+                        .background(
+                            if (active) AkColors.NavyTranslucent else AkColors.PanelTranslucent,
+                            tileShape,
+                        )
                         .border(
                             width = 0.9.dp,
                             color = when {
@@ -102,6 +112,7 @@ fun HomeDockBar(
                         .homeTileGestures(
                             tile = tile,
                             dragController = dragController,
+                            interactionSource = interactionSource,
                             onTap = onTileTap,
                             onLongPressMenu = onTileLongPress,
                             onDrop = onTileDrop,
@@ -123,7 +134,11 @@ fun HomeDockBar(
                     Text(
                         text = tile.label,
                         style = styles.consoleCaption.copy(fontSize = 10.sp),
-                        color = if (risky) AkColors.Red else AkColors.Text,
+                        color = when {
+                            risky -> AkColors.Red
+                            isPressed -> AkColors.Cyan
+                            else -> AkColors.Text
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

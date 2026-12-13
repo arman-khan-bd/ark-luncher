@@ -439,6 +439,11 @@ private fun SuggestionAndControlBar(
                     state.suggestions.forEach { suggestion ->
                         MiniUtilityChip(
                             label = suggestion,
+                            icon = if (state.mode == KeyboardMode.HOME_CONSOLE) {
+                                Icons.AutoMirrored.Outlined.KeyboardArrowRight
+                            } else {
+                                null
+                            },
                             active = false,
                             onTap = {
                                 onTapFeedback(false)
@@ -848,14 +853,17 @@ private fun MiniUtilityChip(
     onLongPress: (() -> Unit)? = null,
 ) {
     val styles = LocalAkTextStyles.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val highlighted = active || isPressed
     val borderColor = when {
         isRisky -> AkColors.Red
-        active -> AkColors.Cyan
+        highlighted -> AkColors.Cyan
         else -> AkColors.Line
     }
     val textColor = when {
         isRisky -> AkColors.Red
-        active -> AkColors.Cyan
+        highlighted -> AkColors.Cyan
         else -> AkColors.Text
     }
     val shape = RoundedCornerShape(6.dp)
@@ -863,13 +871,15 @@ private fun MiniUtilityChip(
     Row(
         modifier = modifier
             .clip(shape)
-            .background(if (active) AkColors.NavyTranslucent else Color.Transparent, shape)
+            .background(if (highlighted) AkColors.NavyTranslucent else Color.Transparent, shape)
             .border(0.9.dp, borderColor, shape)
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = onTap,
                 onLongClick = onLongPress,
             )
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {

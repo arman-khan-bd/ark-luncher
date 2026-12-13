@@ -23,12 +23,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Launch
+import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
@@ -41,6 +46,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +70,8 @@ import com.ak.launcher.core.designsystem.components.AkCommandRow
 import com.ak.launcher.core.designsystem.components.AkFramedPanel
 import com.ak.launcher.core.designsystem.components.AkWindowTitleBar
 import com.ak.launcher.core.model.LauncherThemeMode
+import com.ak.launcher.feature.appmenu.InstalledApp
+import com.ak.launcher.feature.contacts.ContactEntry
 import com.ak.launcher.feature.home.boot.BootSequenceOverlay
 import com.ak.launcher.feature.home.console.ConsoleHomeLayout
 import com.ak.launcher.feature.home.grid.GridHomeLayout
@@ -106,6 +114,7 @@ fun HomeScreen(
         when {
             uiState.showBootOverlay -> viewModel.dismissBootOverlay()
             uiState.showUniversalSearch -> viewModel.closeUniversalSearch()
+            uiState.quickPicker != null -> viewModel.dismissQuickPicker()
             uiState.focusBlockedPromptTile != null -> viewModel.dismissFocusBlockedPrompt()
             uiState.showSystemLogPanel -> viewModel.closeSystemLogPanel()
             uiState.longPressedTile != null -> viewModel.dismissLongPressMenu()
@@ -600,6 +609,16 @@ fun HomeScreen(
             )
         }
 
+        // Single-tap Command Quick Picker for bare `open` / `call` commands
+        uiState.quickPicker?.let { picker ->
+            CommandQuickPickerModal(
+                picker = picker,
+                onSelectApp = viewModel::onQuickPickerAppSelected,
+                onSelectContact = viewModel::onQuickPickerContactSelected,
+                onDismiss = viewModel::dismissQuickPicker,
+            )
+        }
+
         // Pull-down "System log" notification & quick-controls panel
         AnimatedVisibility(
             visible = uiState.showSystemLogPanel,
@@ -607,20 +626,46 @@ fun HomeScreen(
             exit = slideOutVertically { -it } + fadeOut(),
         ) {
             NotificationPanelSheet(
+                telemetry = uiState.telemetry,
                 listenerAccessEnabled = uiState.notificationAccessEnabled,
                 groups = uiState.notificationGroups,
+                filterTab = uiState.notificationFilterTab,
+                mutedPackages = uiState.mutedNotificationPackages,
+                summary = uiState.notificationSummary,
                 torchEnabled = uiState.torchEnabled,
                 controlsSnapshot = uiState.systemControls,
+                mediaState = uiState.panelMediaState,
                 showSliders = uiState.notificationPanelShowSliders,
                 onClose = viewModel::closeSystemLogPanel,
                 onToggleTorch = viewModel::togglePanelTorch,
                 onToggleDnd = viewModel::togglePanelDnd,
                 onToggleRotation = viewModel::togglePanelRotation,
+                onCycleRingerMode = viewModel::cyclePanelRingerMode,
+                onToggleAutoBrightness = viewModel::togglePanelAutoBrightness,
                 onOpenWifi = viewModel::openPanelWifi,
                 onOpenBluetooth = viewModel::openPanelBluetooth,
+                onOpenMobileData = viewModel::openPanelMobileData,
+                onOpenLocation = viewModel::openPanelLocation,
+                onOpenBatterySaver = viewModel::openPanelBatterySaver,
+                onOpenAirplaneMode = viewModel::openPanelAirplaneMode,
+                onOpenHotspot = viewModel::openPanelHotspot,
+                onOpenSystemSettings = viewModel::openPanelSystemSettings,
+                onOpenSystemQsShade = viewModel::openPanelSystemQsShade,
                 onBrightnessChange = viewModel::setPanelBrightness,
                 onGrantWriteSettings = viewModel::openWriteSettingsPermission,
                 onVolumeChange = viewModel::setPanelVolume,
+                onRingVolumeChange = viewModel::setPanelRingVolume,
+                onNotificationVolumeChange = viewModel::setPanelNotificationVolume,
+                onAlarmVolumeChange = viewModel::setPanelAlarmVolume,
+                onMediaPrev = viewModel::panelMediaPrevious,
+                onMediaPlayPause = viewModel::panelMediaPlayPause,
+                onMediaNext = viewModel::panelMediaNext,
+                onSelectFilterTab = viewModel::setNotificationFilterTab,
+                onToggleMutePackage = viewModel::toggleMuteNotificationPackage,
+                onClearMutedPackages = viewModel::clearMutedNotificationPackages,
+                onOpenAppNotificationSettings = viewModel::openAppNotificationSettings,
+                onTriggerNotificationAction = viewModel::triggerNotificationAction,
+                onCopyNotificationText = viewModel::copyNotificationText,
                 onOpenListenerSettings = viewModel::openNotificationListenerSettings,
                 onOpenNotification = viewModel::openNotification,
                 onDismissNotification = viewModel::dismissNotification,
@@ -634,6 +679,167 @@ fun HomeScreen(
             visible = uiState.showBootOverlay,
             onSkipOrComplete = viewModel::dismissBootOverlay,
         )
+    }
+}
+
+@Composable
+private fun CommandQuickPickerModal(
+    picker: CommandQuickPicker,
+    onSelectApp: (InstalledApp) -> Unit,
+    onSelectContact: (ContactEntry) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val styles = LocalAkTextStyles.current
+    var activeFilter by remember(picker) { mutableStateOf<String?>(null) }
+
+    val letters: List<String> = when (picker) {
+        is CommandQuickPicker.AppPicker -> picker.apps
+            .mapNotNull { it.label.trim().firstOrNull()?.uppercaseChar()?.toString() }
+            .distinct()
+            .sorted()
+        is CommandQuickPicker.ContactPicker -> {
+            val base = picker.contacts
+                .mapNotNull { it.displayName.trim().firstOrNull()?.uppercaseChar()?.toString() }
+                .distinct()
+                .sorted()
+            if (picker.contacts.any { it.isFavorite }) listOf("★") + base else base
+        }
+    }
+
+    val filteredApps = if (picker is CommandQuickPicker.AppPicker) {
+        picker.apps.filter { app ->
+            activeFilter == null ||
+                app.label.trim().firstOrNull()?.uppercaseChar()?.toString() == activeFilter
+        }
+    } else {
+        emptyList()
+    }
+
+    val filteredContacts = if (picker is CommandQuickPicker.ContactPicker) {
+        picker.contacts.filter { contact ->
+            when (activeFilter) {
+                null -> true
+                "★" -> contact.isFavorite
+                else -> contact.displayName.trim().firstOrNull()?.uppercaseChar()?.toString() == activeFilter
+            }
+        }
+    } else {
+        emptyList()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AkColors.Background.copy(alpha = 0.82f))
+            .clickable(onClick = onDismiss)
+            .padding(horizontal = 18.dp, vertical = 28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = false) { },
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AkWindowTitleBar(
+                title = if (picker is CommandQuickPicker.AppPicker) "OPEN APP" else "CALL CONTACT",
+                statusTag = if (picker is CommandQuickPicker.AppPicker) {
+                    "${filteredApps.size} APPS"
+                } else {
+                    "${filteredContacts.size} CONTACTS"
+                },
+                trailingActionIcon = Icons.Outlined.Close,
+                onTrailingAction = onDismiss,
+            )
+
+            AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (picker is CommandQuickPicker.AppPicker) {
+                            "TAP ANY APP TO LAUNCH IMMEDIATELY"
+                        } else {
+                            "TAP ANY CONTACT TO OPEN DIALER"
+                        },
+                        style = styles.consoleCaption,
+                        color = AkColors.SoftCyan,
+                    )
+
+                    if (letters.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            val allSelected = activeFilter == null
+                            Text(
+                                text = "ALL",
+                                style = styles.consoleCaption,
+                                color = if (allSelected) AkColors.Cyan else AkColors.TextMuted,
+                                modifier = Modifier
+                                    .border(
+                                        0.8.dp,
+                                        if (allSelected) AkColors.Cyan else AkColors.Line,
+                                        NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp),
+                                    )
+                                    .background(if (allSelected) AkColors.NavyTranslucent else AkColors.PanelTranslucent)
+                                    .clickable { activeFilter = null }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                            letters.forEach { letter ->
+                                val selected = activeFilter == letter
+                                Text(
+                                    text = letter,
+                                    style = styles.consoleCaption,
+                                    color = if (selected) AkColors.Cyan else AkColors.Text,
+                                    modifier = Modifier
+                                        .border(
+                                            0.8.dp,
+                                            if (selected) AkColors.Cyan else AkColors.Line,
+                                            NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp),
+                                        )
+                                        .background(if (selected) AkColors.NavyTranslucent else AkColors.PanelTranslucent)
+                                        .clickable { activeFilter = if (selected) null else letter }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        when (picker) {
+                            is CommandQuickPicker.AppPicker -> {
+                                items(filteredApps, key = { it.packageName }) { app ->
+                                    AkCommandRow(
+                                        command = app.label,
+                                        prefix = "APP",
+                                        metaTag = app.category.label,
+                                        leadingIcon = Icons.AutoMirrored.Outlined.Launch,
+                                        onClick = { onSelectApp(app) },
+                                    )
+                                }
+                            }
+                            is CommandQuickPicker.ContactPicker -> {
+                                items(filteredContacts, key = { it.id }) { contact ->
+                                    AkCommandRow(
+                                        command = contact.displayName,
+                                        prefix = if (contact.isFavorite) "★" else "TEL",
+                                        metaTag = contact.primaryNumber.orEmpty(),
+                                        leadingIcon = Icons.Outlined.Call,
+                                        onClick = { onSelectContact(contact) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
