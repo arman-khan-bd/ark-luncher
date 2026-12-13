@@ -61,16 +61,17 @@ jobs:
             echo "HAS_KEYSTORE=false" >> "$GITHUB_ENV"
           fi
 
-      - name: Run unit tests and build APKs
+      - name: Run unit tests, lint (NewApi), and build APKs
         run: |
           set -o pipefail
-          if ! gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon --console=plain 2>&1 | tee full_gradle.log; then
+          if ! gradle testDebugUnitTest :app:lintDebug assembleDebug assembleRelease --no-daemon --console=plain 2>&1 | tee full_gradle.log; then
             echo "=== FAILED TASKS & ERRORS SUMMARY ==="
             grep -nE '(^> Task .* FAILED|^e: |\.kt:[0-9]+|FAILED$|AssertionError|RuntimeException|Exception:|Caused by:|R8:|ERROR:)' -A 2 full_gradle.log | tail -n 70 || true
-            if grep -q ':app:compileDebugKotlin FAILED' full_gradle.log; then
-              echo "=== :app:compileDebugKotlin --info ERRORS ==="
-              gradle :app:compileDebugKotlin --no-daemon --console=plain --info 2>&1 | grep -iE '(\.kt:[0-9]+|^e: |unresolved|mismatch|cannot |error:|exception|caused by)' | tail -n 50 || true
-            fi
+            exit 1
+          fi
+          if [ -f app/build/reports/lint-results-debug.txt ] && grep -q '\[NewApi\]' app/build/reports/lint-results-debug.txt; then
+            echo "=== ANDROID LINT NewApi ERRORS FOUND ==="
+            grep -n '\[NewApi\]' -A 3 app/build/reports/lint-results-debug.txt
             exit 1
           fi
 
@@ -78,11 +79,57 @@ jobs:
         if: ${{ env.HAS_KEYSTORE == 'true' }}
         run: gradle bundleRelease --no-daemon --console=plain
 
-      - name: Collect build artifacts
+      - name: Collect & verify directly installable APKs
         run: |
           mkdir -p dist
-          find app/build/outputs/apk -name "*.apk" -exec cp {} dist/ \;
-          find app/build/outputs/bundle -name "*.aab" -exec cp {} dist/ \; || true
+          VERSION_NAME="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_NAME="${VERSION_NAME:-1.0.2}"
+          BUILD_TOOLS_DIR="$(ls -1d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -n 1)"
+          echo "Using Android build-tools: $BUILD_TOOLS_DIR"
+
+          DEBUG_APK="$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)"
+          if [ -n "$DEBUG_APK" ]; then
+            cp "$DEBUG_APK" "dist/ak-luncher-v${VERSION_NAME}-debug.apk"
+          fi
+
+          if [ "$HAS_KEYSTORE" = "true" ]; then
+            RELEASE_APK="$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)"
+            if [ -n "$RELEASE_APK" ]; then
+              cp "$RELEASE_APK" "dist/ak-luncher-v${VERSION_NAME}-release.apk"
+            fi
+            RELEASE_AAB="$(find app/build/outputs/bundle -name "*.aab" | head -n 1)"
+            if [ -n "$RELEASE_AAB" ]; then
+              cp "$RELEASE_AAB" "dist/ak-luncher-v${VERSION_NAME}-release.aab"
+            fi
+          else
+            UNSIGNED_APK="$(find app/build/outputs/apk/release -name "*unsigned*.apk" | head -n 1)"
+            if [ -n "$UNSIGNED_APK" ]; then
+              KEYSTORE_PATH="$HOME/.android/debug.keystore"
+              if [ ! -f "$KEYSTORE_PATH" ]; then
+                KEYSTORE_PATH="$RUNNER_TEMP/ci-testkey.jks"
+                keytool -genkeypair -v -keystore "$KEYSTORE_PATH" \
+                  -storepass android -keypass android -alias androiddebugkey \
+                  -keyalg RSA -keysize 2048 -validity 10000 \
+                  -dname "CN=Android Debug,O=Android,C=US"
+              fi
+              "$BUILD_TOOLS_DIR/zipalign" -p -f 4 "$UNSIGNED_APK" "$RUNNER_TEMP/aligned-release.apk"
+              "$BUILD_TOOLS_DIR/apksigner" sign \
+                --ks "$KEYSTORE_PATH" \
+                --ks-pass pass:android \
+                --key-pass pass:android \
+                --ks-key-alias androiddebugkey \
+                --v1-signing-enabled true \
+                --v2-signing-enabled true \
+                --v3-signing-enabled true \
+                --out "dist/ak-luncher-v${VERSION_NAME}-release-testkey.apk" \
+                "$RUNNER_TEMP/aligned-release.apk"
+            fi
+          fi
+
+          for apk in dist/*.apk; do
+            echo "=== Verifying APK signatures & minSdk=23 for $apk ==="
+            "$BUILD_TOOLS_DIR/apksigner" verify --verbose --min-sdk-version 23 "$apk"
+          done
           ls -lh dist/
 
       - name: Upload workflow artifacts
@@ -97,6 +144,10 @@ jobs:
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
           name: ak luncher ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+          body: |
+            - Supports **Android 6.0 (API 23) through Android 17 (API 37)**, including **Android 11**.
+            - Signed with APK Signature Schemes **v1 + v2 + v3** for broad compatibility across legacy and modern devices.
+            - `*-release-testkey.apk` (when repository upload secrets are not configured) is R8-optimized and directly installable for testing/sideloading.
           generate_release_notes: true
           files: dist/*
         env:

@@ -154,7 +154,7 @@ fun HomeScreen(
                 HomeNavigationEvent.OpenKeyboardSetup -> onOpenKeyboardSetup()
                 HomeNavigationEvent.RequestDefaultHomeRole -> {
                     val intent = viewModel.createRequestHomeRoleIntent()
-                    if (intent != null) roleLauncher.launch(intent)
+                    if (intent != null) runCatching { roleLauncher.launch(intent) }
                 }
                 HomeNavigationEvent.RequestLocationPermission -> {
                     locationPermissionLauncher.launch(

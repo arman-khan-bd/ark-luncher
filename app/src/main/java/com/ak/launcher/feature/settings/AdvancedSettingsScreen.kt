@@ -479,7 +479,7 @@ fun AdvancedSettingsScreen(
                                 active = p.isDefaultHome,
                                 onClick = {
                                     val intent = viewModel.createHomeRoleIntent()
-                                    if (intent != null) roleLauncher.launch(intent)
+                                    if (intent != null) runCatching { roleLauncher.launch(intent) }
                                 },
                             )
                             AkCommandRow(

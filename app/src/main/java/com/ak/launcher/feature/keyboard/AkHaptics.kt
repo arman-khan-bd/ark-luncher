@@ -23,22 +23,20 @@ class AkHaptics @Inject constructor(
         }
     }
 
-    fun tap(enabled: Boolean) {
-        if (!enabled) return
-        runCatching {
-            val vib = vibrator ?: return
-            if (vib.hasVibrator()) {
-                vib.vibrate(VibrationEffect.createOneShot(12L, VibrationEffect.DEFAULT_AMPLITUDE))
-            }
-        }
-    }
+    fun tap(enabled: Boolean) = triggerPulse(enabled, 12L)
 
-    fun longPress(enabled: Boolean) {
+    fun longPress(enabled: Boolean) = triggerPulse(enabled, 24L)
+
+    private fun triggerPulse(enabled: Boolean, durationMs: Long) {
         if (!enabled) return
         runCatching {
             val vib = vibrator ?: return
-            if (vib.hasVibrator()) {
-                vib.vibrate(VibrationEffect.createOneShot(24L, VibrationEffect.DEFAULT_AMPLITUDE))
+            if (!vib.hasVibrator()) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vib.vibrate(durationMs)
             }
         }
     }

@@ -738,6 +738,11 @@ private fun AppActionsModal(
                             style = styles.consoleCaption,
                             color = AkColors.TextMuted,
                         )
+                        ShortcutsLoadResult.UnsupportedApiLevel -> Text(
+                            text = "App shortcuts require Android 7.1 or newer",
+                            style = styles.consoleCaption,
+                            color = AkColors.TextMuted,
+                        )
                         is ShortcutsLoadResult.Loaded -> {
                             if (shortcutsResult.shortcuts.isEmpty()) {
                                 Text(

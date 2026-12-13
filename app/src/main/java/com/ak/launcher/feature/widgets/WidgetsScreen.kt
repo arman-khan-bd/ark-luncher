@@ -194,11 +194,13 @@ fun WidgetsScreen(
                         onMediaPrev = viewModel::mediaPrevious,
                         onMediaNext = viewModel::mediaNext,
                         onOpenMediaListenerSettings = {
-                            context.startActivity(
-                                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                },
-                            )
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    },
+                                )
+                            }
                         },
                         onEditQuickNote = viewModel::openNoteEditor,
                     )

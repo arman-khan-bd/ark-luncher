@@ -1,6 +1,7 @@
 package com.ak.launcher.core.system
 
 import android.accessibilityservice.AccessibilityService
+import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import java.lang.ref.WeakReference
 
@@ -37,7 +38,10 @@ class AkAccessibilityService : AccessibilityService() {
             return service.performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
         }
 
+        fun isLockScreenSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+
         fun lockScreen(): Boolean {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
             val service = instanceRef.get() ?: return false
             return service.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
         }

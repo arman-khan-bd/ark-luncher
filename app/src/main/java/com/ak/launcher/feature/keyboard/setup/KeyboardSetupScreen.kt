@@ -118,7 +118,13 @@ fun KeyboardSetupScreen(
                         leadingIcon = Icons.Outlined.Keyboard,
                         active = uiState.isImeEnabledInSystem,
                         onClick = {
-                            context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    },
+                                )
+                            }
                         },
                     )
                     AkCommandRow(

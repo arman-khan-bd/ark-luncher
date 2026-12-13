@@ -495,7 +495,9 @@ class HomeViewModel @Inject constructor(
             GestureAction.UNIVERSAL_SEARCH -> openUniversalSearch()
             GestureAction.TORCH -> runCommand("torch")
             GestureAction.LOCK_SCREEN -> {
-                if (!actionController.lockScreen()) {
+                if (!actionController.isLockScreenSupported()) {
+                    appendLog("LOCK SCREEN ACTION REQUIRES ANDROID 9 OR NEWER", isError = true)
+                } else if (!actionController.lockScreen()) {
                     accessibilityPromptMessage.value = "LOCK SCREEN REQUIRES OPTIONAL ACCESSIBILITY"
                     appendLog("LOCK SCREEN NEEDS OPTIONAL ACCESSIBILITY SERVICE", isError = true)
                 }

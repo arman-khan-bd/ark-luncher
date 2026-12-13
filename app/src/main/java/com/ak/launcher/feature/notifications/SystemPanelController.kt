@@ -96,8 +96,10 @@ class SystemPanelController @Inject constructor(
         } else {
             NotificationManager.INTERRUPTION_FILTER_ALL
         }
-        nm.setInterruptionFilter(next)
-        return true
+        return runCatching {
+            nm.setInterruptionFilter(next)
+            true
+        }.getOrDefault(false)
     }
 
     fun openDndPolicySettings() {

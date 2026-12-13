@@ -4,12 +4,15 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
+import android.content.pm.ShortcutInfo
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.UserHandle
 import android.util.LruCache
+import androidx.annotation.RequiresApi
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
@@ -290,7 +293,7 @@ class AppLayoutRepository @Inject constructor(
                     packageName = pkg,
                     label = info.label.toString().trim(),
                     activityName = cls,
-                    category = AppCategory.fromApplicationCategory(info.applicationInfo.category),
+                    category = AppCategory.fromApplicationInfo(info.applicationInfo),
                     icon = cachedIcon,
                 )
             }
@@ -336,40 +339,59 @@ class AppLayoutRepository @Inject constructor(
     }
 
     suspend fun loadAppShortcuts(packageName: String): ShortcutsLoadResult = withContext(Dispatchers.IO) {
-        val la = launcherApps ?: return@withContext ShortcutsLoadResult.RequiresDefaultHome
-        if (!la.hasShortcutHostPermission()) {
-            return@withContext ShortcutsLoadResult.RequiresDefaultHome
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) {
+            return@withContext ShortcutsLoadResult.UnsupportedApiLevel
         }
-        val query = LauncherApps.ShortcutQuery()
-            .setPackage(packageName)
-            .setQueryFlags(
-                LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
-                    LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
-                    LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED,
-            )
-        val shortcuts = runCatching {
-            la.getShortcuts(query, Process.myUserHandle()).orEmpty()
-        }.getOrDefault(emptyList())
-
-        ShortcutsLoadResult.Loaded(
-            shortcuts.map { info ->
-                AppShortcutItem(
-                    id = info.id,
-                    packageName = packageName,
-                    label = (info.shortLabel ?: info.longLabel ?: info.id).toString(),
-                    shortcutInfo = info,
-                )
-            },
-        )
+        val la = launcherApps ?: return@withContext ShortcutsLoadResult.RequiresDefaultHome
+        ShortcutsApi25.load(la, packageName)
     }
 
     fun launchShortcut(item: AppShortcutItem): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) return false
         val la = launcherApps ?: return false
-        return runCatching {
-            la.startShortcut(item.shortcutInfo, null, null)
+        val ok = ShortcutsApi25.launch(la, item)
+        if (ok) {
             scope.launch { recordAppLaunch(item.packageName) }
-            true
-        }.getOrDefault(false)
+        }
+        return ok
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N_MR1)
+    private object ShortcutsApi25 {
+        fun load(la: LauncherApps, packageName: String): ShortcutsLoadResult {
+            if (!la.hasShortcutHostPermission()) {
+                return ShortcutsLoadResult.RequiresDefaultHome
+            }
+            val query = LauncherApps.ShortcutQuery()
+                .setPackage(packageName)
+                .setQueryFlags(
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                        LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED,
+                )
+            val shortcuts = runCatching {
+                la.getShortcuts(query, Process.myUserHandle()).orEmpty()
+            }.getOrDefault(emptyList())
+
+            return ShortcutsLoadResult.Loaded(
+                shortcuts.map { info ->
+                    AppShortcutItem(
+                        id = info.id,
+                        packageName = packageName,
+                        label = (info.shortLabel ?: info.longLabel ?: info.id).toString(),
+                        platformShortcut = info,
+                    )
+                },
+            )
+        }
+
+        fun launch(la: LauncherApps, item: AppShortcutItem): Boolean {
+            val info = item.platformShortcut as? ShortcutInfo ?: return false
+            return runCatching {
+                la.startShortcut(info, null, null)
+                true
+            }.getOrDefault(false)
+        }
     }
 
     fun openAppDetails(app: InstalledApp): Boolean {

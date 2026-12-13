@@ -42,4 +42,16 @@ class EdgeCaseGuardsTest {
         assertEquals("00:00", FocusPolicy.formatElapsed(5_000L, 1_000L))
         assertEquals("00:00", FocusPolicy.formatElapsed(-10L, 1_000L))
     }
+
+    @Test
+    fun legacyCategoryMapperMapsGameFlagWithoutAndroidOApis() {
+        assertEquals(
+            com.ak.launcher.feature.appmenu.AppCategory.GAMES,
+            com.ak.launcher.feature.appmenu.AppCategory.fromLegacyFlags(isGameFlag = true),
+        )
+        assertEquals(
+            com.ak.launcher.feature.appmenu.AppCategory.OTHER,
+            com.ak.launcher.feature.appmenu.AppCategory.fromLegacyFlags(isGameFlag = false),
+        )
+    }
 }

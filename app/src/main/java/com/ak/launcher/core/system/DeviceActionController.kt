@@ -10,10 +10,12 @@ import android.hardware.camera2.CameraManager
 import android.location.Location
 import android.location.LocationManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.Settings
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import com.ak.launcher.feature.appmenu.InstalledApp
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -42,7 +44,6 @@ sealed interface LocateResult {
 class DeviceActionController @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
-    private val roleManager = context.getSystemService(RoleManager::class.java)
     private val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
     private val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
@@ -67,20 +68,33 @@ class DeviceActionController @Inject constructor(
                 trySend(false)
             }
         }
-        cm.registerTorchCallback(callback, Handler(Looper.getMainLooper()))
+        runCatching { cm.registerTorchCallback(callback, Handler(Looper.getMainLooper())) }
         awaitClose {
             runCatching { cm.unregisterTorchCallback(callback) }
         }
     }
 
     fun isDefaultHomeLauncher(): Boolean {
-        return roleManager?.isRoleHeld(RoleManager.ROLE_HOME) == true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return HomeRoleApi29.isRoleHeld(context)
+        }
+        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val resolved = runCatching {
+            context.packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
+        }.getOrNull()
+        return resolved?.activityInfo?.packageName == context.packageName
     }
 
     fun createRequestHomeRoleIntent(): Intent? {
-        val rm = roleManager ?: return null
-        if (!rm.isRoleAvailable(RoleManager.ROLE_HOME)) return null
-        return rm.createRequestRoleIntent(RoleManager.ROLE_HOME)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            return HomeRoleApi29.createIntent(context)
+        }
+        val homeSettings = Intent(Settings.ACTION_HOME_SETTINGS)
+        return if (homeSettings.resolveActivity(context.packageManager) != null) {
+            homeSettings
+        } else {
+            Intent(Settings.ACTION_SETTINGS)
+        }
     }
 
     fun toggleTorch(explicitState: Boolean? = null): Result<Boolean> {
@@ -99,14 +113,18 @@ class DeviceActionController @Inject constructor(
     }
 
     fun openWifiPanel(): Boolean {
-        val panelIntent = Intent(Settings.Panel.ACTION_WIFI).apply {
+        val primaryIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            WifiPanelApi29.createPanelIntent()
+        } else {
+            Intent(Settings.ACTION_WIFI_SETTINGS)
+        }.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val fallbackIntent = Intent(Settings.ACTION_WIFI_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return runCatching {
-            context.startActivity(panelIntent)
+            context.startActivity(primaryIntent)
             true
         }.getOrElse {
             runCatching {
@@ -127,6 +145,8 @@ class DeviceActionController @Inject constructor(
     }
 
     fun openPowerMenu(): Boolean = AkAccessibilityService.openPowerMenu()
+
+    fun isLockScreenSupported(): Boolean = AkAccessibilityService.isLockScreenSupported()
 
     fun lockScreen(): Boolean = AkAccessibilityService.lockScreen()
 
@@ -335,5 +355,23 @@ class DeviceActionController @Inject constructor(
             cal.get(java.util.Calendar.MINUTE),
             cal.get(java.util.Calendar.SECOND),
         )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private object HomeRoleApi29 {
+        fun isRoleHeld(context: Context): Boolean {
+            return context.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_HOME) == true
+        }
+
+        fun createIntent(context: Context): Intent? {
+            val rm = context.getSystemService(RoleManager::class.java) ?: return null
+            if (!rm.isRoleAvailable(RoleManager.ROLE_HOME)) return null
+            return rm.createRequestRoleIntent(RoleManager.ROLE_HOME)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private object WifiPanelApi29 {
+        fun createPanelIntent(): Intent = Intent(Settings.Panel.ACTION_WIFI)
     }
 }

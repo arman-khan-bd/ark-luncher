@@ -8,15 +8,14 @@ import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.format.TextStyle
+import java.util.Calendar
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -45,8 +44,8 @@ data class DeviceTelemetry(
     val hour: Int = 0,
     val minute: Int = 0,
     val second: Int = 0,
-    val deviceModel: String = Build.MODEL,
-    val androidVersion: String = Build.VERSION.RELEASE,
+    val deviceModel: String = Build.MODEL.orEmpty(),
+    val androidVersion: String = Build.VERSION.RELEASE.orEmpty(),
     val networkLabel: String = "CHECKING",
 )
 
@@ -118,15 +117,44 @@ class DeviceTelemetryRepository @Inject constructor(
         }
 
         trySend(currentTransport())
-        runCatching { connectivityManager?.registerDefaultNetworkCallback(callback) }
+        runCatching {
+            val cm = connectivityManager ?: return@runCatching
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                cm.registerDefaultNetworkCallback(callback)
+            } else {
+                cm.registerNetworkCallback(NetworkRequest.Builder().build(), callback)
+            }
+        }
         awaitClose {
             runCatching { connectivityManager?.unregisterNetworkCallback(callback) }
         }
     }.distinctUntilChanged()
 
-    private val tickFlow: Flow<Pair<LocalDate, LocalTime>> = flow {
+    private data class ClockSnapshot(
+        val dayOfMonth: Int,
+        val monthShort: String,
+        val dateProgress: Float,
+        val hour: Int,
+        val minute: Int,
+        val second: Int,
+    )
+
+    private val tickFlow: Flow<ClockSnapshot> = flow {
         while (true) {
-            emit(LocalDate.now() to LocalTime.now())
+            val cal = Calendar.getInstance()
+            val day = cal.get(Calendar.DAY_OF_MONTH)
+            val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH).coerceAtLeast(1)
+            val monthIdx = cal.get(Calendar.MONTH)
+            emit(
+                ClockSnapshot(
+                    dayOfMonth = day,
+                    monthShort = MONTH_SHORT_NAMES.getOrElse(monthIdx) { "JAN" },
+                    dateProgress = day.toFloat() / daysInMonth.toFloat(),
+                    hour = cal.get(Calendar.HOUR_OF_DAY),
+                    minute = cal.get(Calendar.MINUTE),
+                    second = cal.get(Calendar.SECOND),
+                ),
+            )
             delay(1_000L)
         }
     }
@@ -135,37 +163,46 @@ class DeviceTelemetryRepository @Inject constructor(
         batteryFlow,
         networkFlow,
         tickFlow,
-    ) { (batteryPct, charging), networkLabel, (date, time) ->
+    ) { (batteryPct, charging), networkLabel, clock ->
         val storage = readStorageStats()
         val memory = readMemoryStats()
-        val manufacturer = Build.MANUFACTURER.replaceFirstChar {
+        val rawModel = Build.MODEL.orEmpty()
+        val manufacturer = Build.MANUFACTURER.orEmpty().replaceFirstChar {
             if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString()
         }
-        val modelName = if (Build.MODEL.startsWith(manufacturer, ignoreCase = true)) {
-            Build.MODEL
-        } else {
-            "$manufacturer ${Build.MODEL}"
+        val modelName = when {
+            manufacturer.isBlank() -> rawModel.ifBlank { "Android" }
+            rawModel.startsWith(manufacturer, ignoreCase = true) -> rawModel
+            rawModel.isBlank() -> manufacturer
+            else -> "$manufacturer $rawModel"
         }
 
         DeviceTelemetry(
             batteryPercent = batteryPct,
             isCharging = charging,
-            dayOfMonth = date.dayOfMonth,
-            monthShort = date.month.getDisplayName(TextStyle.SHORT, Locale.US).uppercase(Locale.US),
-            dateProgress = date.dayOfMonth.toFloat() / date.lengthOfMonth().coerceAtLeast(1),
+            dayOfMonth = clock.dayOfMonth,
+            monthShort = clock.monthShort,
+            dateProgress = clock.dateProgress,
             storageUsedPercent = storage.usedPercent,
             storageUsedFraction = storage.usedFraction,
             storageFreeGb = storage.freeGb,
             memoryUsedPercent = memory.usedPercent,
             memoryBars = memory.bars,
-            hour = time.hour,
-            minute = time.minute,
-            second = time.second,
+            hour = clock.hour,
+            minute = clock.minute,
+            second = clock.second,
             deviceModel = modelName,
-            androidVersion = "Android ${Build.VERSION.RELEASE}",
+            androidVersion = "Android ${Build.VERSION.RELEASE.orEmpty()}",
             networkLabel = networkLabel,
         )
     }.flowOn(Dispatchers.Default)
+
+    private companion object {
+        val MONTH_SHORT_NAMES = listOf(
+            "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+            "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+        )
+    }
 
     private data class StorageSnapshot(
         val usedPercent: Int,
