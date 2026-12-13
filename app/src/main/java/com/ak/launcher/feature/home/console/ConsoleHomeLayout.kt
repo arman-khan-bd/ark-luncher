@@ -401,9 +401,6 @@ private fun NonImeSearchFilterBox(
     onClear: () -> Unit,
 ) {
     val styles = LocalAkTextStyles.current
-    DisposableEffect(tile.id) {
-        onDispose { dragController.unregisterBounds(HomeDropTarget.Tile(tile.id)) }
-    }
     val shape = NotchedCornerShape(topStartCut = 8.dp, bottomEndCut = 8.dp)
 
     Row(
