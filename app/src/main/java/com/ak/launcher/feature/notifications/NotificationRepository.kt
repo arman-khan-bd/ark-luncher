@@ -578,8 +578,8 @@ class NotificationRepository @Inject constructor(
         )
 
         val hasShortcutConversation = hasRanking &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            Api30Ranking.isConversation(rankingOut)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            Api31Ranking.isConversation(rankingOut)
         val isConversation = NotificationShadeLogic.isConversationNotification(
             category = notification.category,
             hasMessagesExtra = messages.isNotEmpty() || conversationTitle.isNotEmpty(),
@@ -788,8 +788,8 @@ class NotificationRepository @Inject constructor(
             }
     }
 
-    @RequiresApi(Build.VERSION_CODES.R)
-    private object Api30Ranking {
+    @RequiresApi(Build.VERSION_CODES.S)
+    private object Api31Ranking {
         fun isConversation(ranking: NotificationListenerService.Ranking): Boolean =
             ranking.conversationShortcutInfo != null
     }
