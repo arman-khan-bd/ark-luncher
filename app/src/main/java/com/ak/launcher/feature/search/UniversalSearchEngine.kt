@@ -224,18 +224,20 @@ class UniversalSearchEngine @Inject constructor() {
         }
 
         private fun parseFactor(): Double {
-            if (pos < s.length && s[pos] == '+') {
+            val canBeUnary = pos == 0 || s[pos - 1] == '('
+            if (canBeUnary && pos < s.length && s[pos] == '+') {
                 pos++
                 return parseFactor()
             }
-            if (pos < s.length && s[pos] == '-') {
+            if (canBeUnary && pos < s.length && s[pos] == '-') {
                 pos++
                 return -parseFactor()
             }
             if (pos < s.length && s[pos] == '(') {
                 pos++
                 val x = parseExpression()
-                if (pos < s.length && s[pos] == ')') pos++
+                if (pos >= s.length || s[pos] != ')') error("Unmatched parenthesis")
+                pos++
                 return x
             }
             val start = pos
