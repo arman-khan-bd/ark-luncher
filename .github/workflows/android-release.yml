@@ -75,7 +75,7 @@ jobs:
           fi
           if [ -f app/build/reports/lint-results-debug.txt ] && grep -q '\[NewApi\]' app/build/reports/lint-results-debug.txt; then
             echo "=== ANDROID LINT NewApi ERRORS FOUND ==="
-            LINT_LINES="$(grep -n '\[NewApi\]' -A 3 app/build/reports/lint-results-debug.txt)"
+            LINT_LINES="$(grep -n '\[NewApi\]' app/build/reports/lint-results-debug.txt | head -n 10)"
             echo "$LINT_LINES"
             while IFS= read -r line; do
               [ -n "$line" ] && echo "::error::$line"

@@ -1,8 +1,11 @@
 package com.ak.launcher.feature.keyboard
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
+import androidx.annotation.RequiresApi
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -30,7 +33,11 @@ class KeyboardClipboardStore @Inject constructor(
         if (clip.itemCount <= 0) return
 
         // Respect Android 13+ sensitive clip flag if present
-        val isMarkedSensitive = clip.description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
+        val isMarkedSensitive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            ClipboardSensitivityApi24.isMarkedSensitive(clip.description)
+        } else {
+            false
+        }
         if (isMarkedSensitive) return
 
         val text = clip.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
@@ -49,6 +56,13 @@ class KeyboardClipboardStore @Inject constructor(
         _items.value = emptyList()
         runCatching {
             clipboardManager?.setPrimaryClip(ClipData.newPlainText("", ""))
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N)
+    private object ClipboardSensitivityApi24 {
+        fun isMarkedSensitive(description: ClipDescription?): Boolean {
+            return description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
         }
     }
 }
