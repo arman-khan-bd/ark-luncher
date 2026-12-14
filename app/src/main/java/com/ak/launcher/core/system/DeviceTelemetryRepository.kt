@@ -224,6 +224,8 @@ class DeviceTelemetryRepository @Inject constructor(
     }.flowOn(Dispatchers.Default)
 
     private companion object {
+        const val STORAGE_TTL_MS = 30_000L
+        const val MEMORY_TTL_MS = 5_000L
         val MONTH_SHORT_NAMES = listOf(
             "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
             "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
@@ -307,17 +309,5 @@ class DeviceTelemetryRepository @Inject constructor(
                 lastMemoryReadMs = now
             }
         }.getOrDefault(cachedMemory)
-    }
-
-    private companion object {
-        const val STORAGE_TTL_MS = 30_000L
-        const val MEMORY_TTL_MS = 5_000L
-        val MONTH_SHORT_NAMES = listOf(
-            "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-            "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
-        )
-        val DAY_OF_WEEK_NAMES = listOf(
-            "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT",
-        )
     }
 }
