@@ -8,6 +8,7 @@ import com.ak.launcher.core.model.GestureAction
 import com.ak.launcher.core.model.LauncherThemeMode
 import com.ak.launcher.core.model.SecondLanguage
 import com.ak.launcher.core.model.WallpaperStyle
+import com.ak.launcher.feature.notifications.PanelActionBarPosition
 
 data class LauncherPreferences(
     val themeMode: LauncherThemeMode = LauncherThemeMode.CONSOLE,
@@ -49,6 +50,11 @@ data class LauncherPreferences(
     val shadeVibrationEnabled: Boolean = true,
     val shadeAllowOnLockScreen: Boolean = true,
     val shadeCompactInFullscreen: Boolean = true,
+    val statusBarEnabled: Boolean = true,
+    val hideSystemStatusBar: Boolean = true,
+    val statusBarShowNotifIcons: Boolean = true,
+    val panelActionBarPosition: PanelActionBarPosition = PanelActionBarPosition.TOP,
+    val panelActionOrderSerialized: String = "",
     val qsTileOrderSerialized: String = "",
     val weatherLat: Double? = null,
     val weatherLon: Double? = null,

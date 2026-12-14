@@ -9,6 +9,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.TrafficStats
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
@@ -36,6 +37,7 @@ import kotlin.math.roundToInt
 data class DeviceTelemetry(
     val batteryPercent: Int = 0,
     val isCharging: Boolean = false,
+    val batteryTempC: Float = 0f,
     val dayOfMonth: Int = 1,
     val monthShort: String = "JAN",
     val dayOfWeekShort: String = "MON",
@@ -51,11 +53,18 @@ data class DeviceTelemetry(
     val deviceModel: String = Build.MODEL.orEmpty(),
     val androidVersion: String = Build.VERSION.RELEASE.orEmpty(),
     val networkLabel: String = "CHECKING",
+    val simSlots: List<SimSlotTelemetry> = defaultTwoSimSlots(),
+    val hasPhonePermission: Boolean = false,
+    val wifiConnected: Boolean = false,
+    val wifiSignalLevel: Int = -1,
+    val rxBytesPerSec: Long = 0L,
+    val txBytesPerSec: Long = 0L,
 )
 
 @Singleton
 class DeviceTelemetryRepository @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val simTelemetryRepository: SimTelemetryRepository,
 ) {
     private val activityManager =
         context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -72,17 +81,34 @@ class DeviceTelemetryRepository @Inject constructor(
     private var lastMemoryReadMs = 0L
     @Volatile
     private var cachedMemory = MemorySnapshot(0, listOf(0f, 0f, 0f, 0f))
+    @Volatile
+    private var lastSignalReadMs = 0L
+    @Volatile
+    private var lastSignalTransport = ""
+    @Volatile
+    private var cachedSignals = NetworkSignalSnapshot()
 
-    private val batteryFlow: Flow<Pair<Int, Boolean>> = callbackFlow {
-        fun readBattery(intent: Intent?): Pair<Int, Boolean> {
-            if (intent == null) return 0 to false
+    private data class BatteryReading(
+        val percent: Int,
+        val charging: Boolean,
+        val tempC: Float,
+    )
+
+    private val batteryFlow: Flow<BatteryReading> = callbackFlow {
+        fun readBattery(intent: Intent?): BatteryReading {
+            if (intent == null) return BatteryReading(0, false, 0f)
             val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
             val pct = if (level >= 0 && scale > 0) ((level * 100f) / scale).roundToInt() else 0
             val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
             val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
                 status == BatteryManager.BATTERY_STATUS_FULL
-            return pct.coerceIn(0, 100) to charging
+            val tempTenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)
+            return BatteryReading(
+                percent = pct.coerceIn(0, 100),
+                charging = charging,
+                tempC = if (tempTenths > 0) tempTenths / 10f else 0f,
+            )
         }
 
         val receiver = object : BroadcastReceiver() {
@@ -159,10 +185,35 @@ class DeviceTelemetryRepository @Inject constructor(
         val hour: Int,
         val minute: Int,
         val second: Int,
+        val rxBytesPerSec: Long,
+        val txBytesPerSec: Long,
     )
 
     private val tickFlow: Flow<ClockSnapshot> = flow {
+        var prevRx = runCatching { TrafficStats.getTotalRxBytes() }.getOrDefault(TrafficStats.UNSUPPORTED.toLong())
+        var prevTx = runCatching { TrafficStats.getTotalTxBytes() }.getOrDefault(TrafficStats.UNSUPPORTED.toLong())
+        var prevSampleElapsedMs = SystemClock.elapsedRealtime()
+
         while (true) {
+            val screenOn = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val curRx = if (screenOn) runCatching { TrafficStats.getTotalRxBytes() }.getOrDefault(-1L) else -1L
+            val curTx = if (screenOn) runCatching { TrafficStats.getTotalTxBytes() }.getOrDefault(-1L) else -1L
+            val dtMs = (nowElapsed - prevSampleElapsedMs).coerceAtLeast(1L)
+            val rxRate = if (curRx >= 0L && prevRx >= 0L && curRx >= prevRx) {
+                ((curRx - prevRx) * 1000L) / dtMs
+            } else {
+                0L
+            }
+            val txRate = if (curTx >= 0L && prevTx >= 0L && curTx >= prevTx) {
+                ((curTx - prevTx) * 1000L) / dtMs
+            } else {
+                0L
+            }
+            if (curRx >= 0L) prevRx = curRx
+            if (curTx >= 0L) prevTx = curTx
+            prevSampleElapsedMs = nowElapsed
+
             val cal = Calendar.getInstance()
             val day = cal.get(Calendar.DAY_OF_MONTH)
             val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH).coerceAtLeast(1)
@@ -177,9 +228,10 @@ class DeviceTelemetryRepository @Inject constructor(
                     hour = cal.get(Calendar.HOUR_OF_DAY),
                     minute = cal.get(Calendar.MINUTE),
                     second = cal.get(Calendar.SECOND),
+                    rxBytesPerSec = rxRate,
+                    txBytesPerSec = txRate,
                 ),
             )
-            val screenOn = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
             delay(if (screenOn) 1_000L else 10_000L)
         }
     }
@@ -188,9 +240,10 @@ class DeviceTelemetryRepository @Inject constructor(
         batteryFlow,
         networkFlow,
         tickFlow,
-    ) { (batteryPct, charging), networkLabel, clock ->
+    ) { battery, networkLabel, clock ->
         val storage = readStorageStats()
         val memory = readMemoryStats()
+        val signals = readSignalsCached(networkLabel)
         val rawModel = Build.MODEL.orEmpty()
         val manufacturer = Build.MANUFACTURER.orEmpty().replaceFirstChar {
             if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString()
@@ -203,8 +256,9 @@ class DeviceTelemetryRepository @Inject constructor(
         }
 
         DeviceTelemetry(
-            batteryPercent = batteryPct,
-            isCharging = charging,
+            batteryPercent = battery.percent,
+            isCharging = battery.charging,
+            batteryTempC = battery.tempC,
             dayOfMonth = clock.dayOfMonth,
             monthShort = clock.monthShort,
             dayOfWeekShort = clock.dayOfWeekShort,
@@ -220,12 +274,33 @@ class DeviceTelemetryRepository @Inject constructor(
             deviceModel = modelName,
             androidVersion = "Android ${Build.VERSION.RELEASE.orEmpty()}",
             networkLabel = networkLabel,
+            simSlots = signals.simSlots,
+            hasPhonePermission = signals.hasPhonePermission,
+            wifiConnected = signals.wifiConnected,
+            wifiSignalLevel = signals.wifiSignalLevel,
+            rxBytesPerSec = clock.rxBytesPerSec,
+            txBytesPerSec = clock.txBytesPerSec,
         )
     }.flowOn(Dispatchers.Default)
+
+    private fun readSignalsCached(networkLabel: String): NetworkSignalSnapshot {
+        val now = SystemClock.elapsedRealtime()
+        if (lastSignalReadMs > 0L && networkLabel == lastSignalTransport && now - lastSignalReadMs < SIGNAL_TTL_MS) {
+            return cachedSignals
+        }
+        return runCatching {
+            simTelemetryRepository.readSnapshot(networkLabel).also {
+                cachedSignals = it
+                lastSignalTransport = networkLabel
+                lastSignalReadMs = now
+            }
+        }.getOrDefault(cachedSignals)
+    }
 
     private companion object {
         const val STORAGE_TTL_MS = 30_000L
         const val MEMORY_TTL_MS = 5_000L
+        const val SIGNAL_TTL_MS = 3_000L
         val MONTH_SHORT_NAMES = listOf(
             "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
             "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",

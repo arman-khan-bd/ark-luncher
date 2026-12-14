@@ -23,6 +23,7 @@ import com.ak.launcher.core.model.GestureAction
 import com.ak.launcher.core.model.LauncherThemeMode
 import com.ak.launcher.core.model.SecondLanguage
 import com.ak.launcher.core.model.WallpaperStyle
+import com.ak.launcher.feature.notifications.PanelActionBarPosition
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -259,6 +260,11 @@ class BackupRestoreManager @Inject constructor(
         put("shadeVibrationEnabled", p.shadeVibrationEnabled)
         put("shadeAllowOnLockScreen", p.shadeAllowOnLockScreen)
         put("shadeCompactInFullscreen", p.shadeCompactInFullscreen)
+        put("statusBarEnabled", p.statusBarEnabled)
+        put("hideSystemStatusBar", p.hideSystemStatusBar)
+        put("statusBarShowNotifIcons", p.statusBarShowNotifIcons)
+        put("panelActionBarPosition", p.panelActionBarPosition.name)
+        put("panelActionOrderSerialized", p.panelActionOrderSerialized)
         put("qsTileOrderSerialized", p.qsTileOrderSerialized)
     }
 
@@ -295,6 +301,11 @@ class BackupRestoreManager @Inject constructor(
         shadeVibrationEnabled = o.optBoolean("shadeVibrationEnabled", true),
         shadeAllowOnLockScreen = o.optBoolean("shadeAllowOnLockScreen", true),
         shadeCompactInFullscreen = o.optBoolean("shadeCompactInFullscreen", true),
+        statusBarEnabled = o.optBoolean("statusBarEnabled", true),
+        hideSystemStatusBar = o.optBoolean("hideSystemStatusBar", true),
+        statusBarShowNotifIcons = o.optBoolean("statusBarShowNotifIcons", true),
+        panelActionBarPosition = enumOr(o.optString("panelActionBarPosition"), PanelActionBarPosition.TOP),
+        panelActionOrderSerialized = o.optString("panelActionOrderSerialized", ""),
         qsTileOrderSerialized = o.optString("qsTileOrderSerialized", ""),
     )
 

@@ -20,12 +20,14 @@ import com.ak.launcher.core.model.SecondLanguage
 import com.ak.launcher.core.model.WallpaperStyle
 import com.ak.launcher.core.system.AppLayoutRepository
 import com.ak.launcher.core.system.DeviceActionController
+import com.ak.launcher.core.system.SimTelemetryRepository
 import com.ak.launcher.feature.appmenu.IconPackInfo
 import com.ak.launcher.feature.appmenu.IconPackRepository
 import com.ak.launcher.feature.appmenu.InstalledApp
 import com.ak.launcher.feature.contacts.ContactsRepository
 import com.ak.launcher.feature.home.MacroParser
 import com.ak.launcher.feature.notifications.NotificationRepository
+import com.ak.launcher.feature.notifications.PanelActionBarPosition
 import com.ak.launcher.feature.notifications.SystemPanelController
 import com.ak.launcher.feature.widgets.data.AppUsageRepository
 import com.ak.launcher.feature.widgets.data.CalendarRepository
@@ -50,6 +52,7 @@ data class PermissionStatusSummary(
     val writeSystemSettings: Boolean = false,
     val dndPolicy: Boolean = false,
     val usageStats: Boolean = false,
+    val phoneState: Boolean = false,
 )
 
 data class SettingsUiState(
@@ -78,6 +81,7 @@ class SettingsViewModel @Inject constructor(
     private val iconPackRepository: IconPackRepository,
     private val appLayoutRepository: AppLayoutRepository,
     private val backupRestoreManager: BackupRestoreManager,
+    private val simTelemetryRepository: SimTelemetryRepository,
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
@@ -151,6 +155,7 @@ class SettingsViewModel @Inject constructor(
             writeSystemSettings = sys.canWriteSystemSettings,
             dndPolicy = sys.dndAccessGranted,
             usageStats = appUsageRepository.hasUsageAccess(),
+            phoneState = simTelemetryRepository.hasPhoneStatePermission(),
         )
     }
 
@@ -194,6 +199,10 @@ class SettingsViewModel @Inject constructor(
     fun setShadeVibrationEnabled(enabled: Boolean) = launch { preferencesManager.setShadeVibrationEnabled(enabled) }
     fun setShadeAllowOnLockScreen(allow: Boolean) = launch { preferencesManager.setShadeAllowOnLockScreen(allow) }
     fun setShadeCompactInFullscreen(compact: Boolean) = launch { preferencesManager.setShadeCompactInFullscreen(compact) }
+    fun setStatusBarEnabled(enabled: Boolean) = launch { preferencesManager.setStatusBarEnabled(enabled) }
+    fun setHideSystemStatusBar(hide: Boolean) = launch { preferencesManager.setHideSystemStatusBar(hide) }
+    fun setStatusBarShowNotifIcons(show: Boolean) = launch { preferencesManager.setStatusBarShowNotifIcons(show) }
+    fun setPanelActionBarPosition(pos: PanelActionBarPosition) = launch { preferencesManager.setPanelActionBarPosition(pos) }
 
     fun addCustomCommand(trigger: String, targetCommand: String) {
         val cleanTrigger = trigger.trim().lowercase(Locale.US)

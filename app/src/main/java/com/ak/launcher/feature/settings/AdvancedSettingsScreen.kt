@@ -74,6 +74,7 @@ import com.ak.launcher.core.model.GestureAction
 import com.ak.launcher.core.model.LauncherThemeMode
 import com.ak.launcher.core.model.SecondLanguage
 import com.ak.launcher.core.model.WallpaperStyle
+import com.ak.launcher.feature.notifications.PanelActionBarPosition
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -363,6 +364,7 @@ fun AdvancedSettingsScreen(
                         "gesture", "swipe", "double", "tap", "lock", "notification", "panel",
                         "slider", "transparency", "opacity", "alpha", "accent", "color",
                         "columns", "trigger", "size", "height", "vibration", "haptic", "shade",
+                        "status", "bar", "sim", "dual", "hide", "action", "position", "wifi", "battery",
                     )
                 ) {
                     item(key = "sec_gestures_notif") {
@@ -476,6 +478,31 @@ fun AdvancedSettingsScreen(
                                 onClick = { viewModel.setShadeAllowOnLockScreen(!prefs.shadeAllowOnLockScreen) },
                             )
                             AkCommandRow(
+                                command = "Custom HUD Status Bar (Notif Icons, Dual-SIM, Wi-Fi, Ring)",
+                                metaTag = if (prefs.statusBarEnabled) "ON" else "OFF",
+                                active = prefs.statusBarEnabled,
+                                onClick = { viewModel.setStatusBarEnabled(!prefs.statusBarEnabled) },
+                            )
+                            AkCommandRow(
+                                command = "Hide Android System Status Bar",
+                                metaTag = if (prefs.hideSystemStatusBar) "ON" else "OFF",
+                                active = prefs.hideSystemStatusBar,
+                                onClick = { viewModel.setHideSystemStatusBar(!prefs.hideSystemStatusBar) },
+                            )
+                            AkCommandRow(
+                                command = "Show Notification Icons on Left of Status Bar",
+                                metaTag = if (prefs.statusBarShowNotifIcons) "ON" else "OFF",
+                                active = prefs.statusBarShowNotifIcons,
+                                onClick = { viewModel.setStatusBarShowNotifIcons(!prefs.statusBarShowNotifIcons) },
+                            )
+                            SettingLabel("PANEL ACTION BAR POSITION")
+                            FlowChips(
+                                options = PanelActionBarPosition.entries,
+                                selected = prefs.panelActionBarPosition,
+                                labelOf = { it.label },
+                                onSelect = viewModel::setPanelActionBarPosition,
+                            )
+                            AkCommandRow(
                                 command = "Global Pull-Down Shade Setup & Permissions",
                                 metaTag = if (uiState.permissions.accessibilityPower) "ACTIVE" else "SETUP",
                                 active = uiState.permissions.accessibilityPower,
@@ -542,7 +569,7 @@ fun AdvancedSettingsScreen(
                 }
 
                 // 8. Permissions (including App Usage Gauge)
-                if (matches("permission", "home", "notification", "accessibility", "lock", "contacts", "location", "calendar", "usage", "dnd", "write")) {
+                if (matches("permission", "home", "notification", "accessibility", "lock", "contacts", "location", "calendar", "usage", "dnd", "write", "sim", "phone", "dual")) {
                     item(key = "sec_permissions") {
                         val p = uiState.permissions
                         SettingsSectionPanel("PERMISSIONS & OPTIONAL SERVICES") {
@@ -610,6 +637,12 @@ fun AdvancedSettingsScreen(
                                 metaTag = if (p.dndPolicy) "GRANTED" else "SETTINGS",
                                 active = p.dndPolicy,
                                 onClick = viewModel::openDndSettings,
+                            )
+                            AkCommandRow(
+                                command = "Phone State (Dual-SIM & Per-SIM Signal Strength)",
+                                metaTag = if (p.phoneState) "GRANTED" else "REQUEST",
+                                active = p.phoneState,
+                                onClick = { permissionLauncher.launch(arrayOf(Manifest.permission.READ_PHONE_STATE)) },
                             )
                             AkCommandRow(
                                 command = "App Details in Android Settings",

@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Reply
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AirplanemodeActive
 import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.BatterySaver
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.FlashlightOn
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -76,6 +79,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Screenshot
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.SkipNext
@@ -110,6 +114,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -118,10 +125,12 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ak.launcher.core.database.entity.AppNotificationRuleEntity
 import com.ak.launcher.core.database.entity.NotificationHistoryEntity
+import com.ak.launcher.core.database.entity.PinnedAppEntity
 import com.ak.launcher.core.designsystem.AkColors
 import com.ak.launcher.core.designsystem.LocalAkHudTokens
 import com.ak.launcher.core.designsystem.LocalAkTextStyles
@@ -132,6 +141,7 @@ import com.ak.launcher.core.designsystem.components.AkFramedPanel
 import com.ak.launcher.core.designsystem.components.AkSearchBox
 import com.ak.launcher.core.designsystem.components.AkWindowTitleBar
 import com.ak.launcher.core.system.DeviceTelemetry
+import com.ak.launcher.core.system.TrafficSpeedFormatter
 import com.ak.launcher.feature.notifications.overlay.GlobalShadeDragMath
 import com.ak.launcher.feature.widgets.data.MediaControlState
 import com.ak.launcher.feature.widgets.data.MediaPlaybackMath
@@ -164,9 +174,13 @@ fun NotificationPanelSheet(
     torchEnabled: Boolean,
     controlsSnapshot: SystemControlsSnapshot,
     activeQsTiles: List<QsTileId> = QsTileSpecRegistry.DEFAULT_ACTIVE_TILES,
+    activePanelActions: List<PanelActionId> = PanelActionSpecRegistry.DEFAULT_ACTIVE_ACTIONS,
+    panelActionBarPosition: PanelActionBarPosition = PanelActionBarPosition.TOP,
     qsColumns: Int = 4,
     shadeTransparencyPercent: Int = 6,
     mediaState: MediaControlState,
+    quickNoteText: String = "",
+    pinnedApps: List<PinnedAppEntity> = emptyList(),
     showSliders: Boolean = true,
     globalOverlayConnected: Boolean = false,
     isLockScreenMode: Boolean = false,
@@ -175,6 +189,7 @@ fun NotificationPanelSheet(
     onReleaseShadeVertical: (() -> Unit)? = null,
     onHapticPulse: (Boolean) -> Unit = {},
     onOpenShadeSetup: () -> Unit = {},
+    onOpenLauncherSettings: () -> Unit = {},
     onOpenSystemPanel: () -> Unit = {},
     onHeaderClockClick: () -> Unit = {},
     onHeaderDateClick: () -> Unit = {},
@@ -185,6 +200,13 @@ fun NotificationPanelSheet(
     onAddQsTile: (QsTileId) -> Unit = {},
     onRemoveQsTile: (QsTileId) -> Unit = {},
     onResetQsTiles: () -> Unit = {},
+    onMovePanelAction: (PanelActionId, Int) -> Unit = { _, _ -> },
+    onAddPanelAction: (PanelActionId) -> Unit = {},
+    onRemovePanelAction: (PanelActionId) -> Unit = {},
+    onResetPanelActions: () -> Unit = {},
+    onChangePanelActionPosition: (PanelActionBarPosition) -> Unit = {},
+    onSaveQuickNote: (String) -> Unit = {},
+    onLaunchPinnedApp: (String) -> Unit = {},
     onRequestOrOpenShizuku: () -> Unit = {},
     onToggleAutoBrightness: () -> Unit,
     onOpenSystemSettings: () -> Unit,
@@ -234,14 +256,151 @@ fun NotificationPanelSheet(
 
     var qsExpanded by remember { mutableStateOf(false) }
     var qsEditMode by remember { mutableStateOf(false) }
+    var actionsEditMode by remember { mutableStateOf(false) }
+    var searchNotifsOpen by remember { mutableStateOf(false) }
+    var notifSearchQuery by remember { mutableStateOf("") }
+    var quickNoteOpen by remember { mutableStateOf(false) }
+    var noteDraft by remember(quickNoteText) { mutableStateOf(quickNoteText) }
+    var pinnedAppsOpen by remember { mutableStateOf(false) }
     var audioMixerExpanded by remember { mutableStateOf(false) }
     var silentSectionExpanded by remember { mutableStateOf(false) }
     var snoozedSectionExpanded by remember { mutableStateOf(false) }
     var showRulesDrawer by remember { mutableStateOf(false) }
+    var sweepDownToSystemPx by remember { mutableFloatStateOf(0f) }
+
+    val listState = rememberLazyListState()
     val insetModifier = if (globalOverlayConnected) {
         Modifier.statusBarsPadding()
     } else {
         Modifier.systemBarsPadding()
+    }
+
+    val latestOnOpenSystemPanel by rememberUpdatedState(onOpenSystemPanel)
+    val latestOnHapticPulse by rememberUpdatedState(onHapticPulse)
+
+    val sweepDownNestedScroll = remember(listState) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+                if (source == NestedScrollSource.UserInput && atTop && available.y > 0f) {
+                    sweepDownToSystemPx = (sweepDownToSystemPx + available.y).coerceIn(0f, 160f)
+                } else if (sweepDownToSystemPx > 0f && available.y < 0f) {
+                    sweepDownToSystemPx = (sweepDownToSystemPx + available.y).coerceAtLeast(0f)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+                if (sweepDownToSystemPx >= 80f || (atTop && available.y > 700f && sweepDownToSystemPx >= 28f)) {
+                    sweepDownToSystemPx = 0f
+                    latestOnHapticPulse(false)
+                    latestOnOpenSystemPanel()
+                } else {
+                    sweepDownToSystemPx = 0f
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    fun executePanelAction(action: PanelActionId) {
+        onHapticPulse(false)
+        when (action) {
+            PanelActionId.EXPAND_QS -> {
+                qsExpanded = !qsExpanded
+                if (!qsExpanded) qsEditMode = false
+            }
+            PanelActionId.EDIT_QS -> {
+                qsEditMode = !qsEditMode
+                if (qsEditMode) qsExpanded = true
+            }
+            PanelActionId.SEARCH_NOTIFS -> {
+                searchNotifsOpen = !searchNotifsOpen
+                if (!searchNotifsOpen) notifSearchQuery = ""
+            }
+            PanelActionId.QUICK_NOTE -> quickNoteOpen = !quickNoteOpen
+            PanelActionId.PINNED_APPS -> pinnedAppsOpen = !pinnedAppsOpen
+            PanelActionId.SYS_PANEL -> onOpenSystemPanel()
+            PanelActionId.OS_QS -> onOpenSystemQsShade()
+            PanelActionId.CLEAR_ALL -> onClearAll()
+            PanelActionId.SCREENSHOT -> onQsTileTap(QsTileId.SCREENSHOT)
+            PanelActionId.LOCK -> onQsTileTap(QsTileId.LOCK)
+            PanelActionId.SHADE_SETUP -> onOpenShadeSetup()
+            PanelActionId.SETTINGS -> onOpenLauncherSettings()
+        }
+    }
+
+    @Composable
+    fun RenderActionBarBlock() {
+        if (panelActionBarPosition == PanelActionBarPosition.HIDDEN && !actionsEditMode) return
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                activePanelActions.forEach { actionId ->
+                    val isActive = when (actionId) {
+                        PanelActionId.EXPAND_QS -> qsExpanded
+                        PanelActionId.EDIT_QS -> qsEditMode
+                        PanelActionId.SEARCH_NOTIFS -> searchNotifsOpen
+                        PanelActionId.QUICK_NOTE -> quickNoteOpen
+                        PanelActionId.PINNED_APPS -> pinnedAppsOpen
+                        PanelActionId.SHADE_SETUP -> globalOverlayConnected
+                        else -> false
+                    }
+                    val icon = when (actionId) {
+                        PanelActionId.EXPAND_QS -> if (qsExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown
+                        PanelActionId.EDIT_QS -> Icons.Outlined.Edit
+                        PanelActionId.SEARCH_NOTIFS -> Icons.Outlined.Search
+                        PanelActionId.QUICK_NOTE -> Icons.Outlined.EditNote
+                        PanelActionId.PINNED_APPS -> Icons.Outlined.Apps
+                        PanelActionId.SYS_PANEL -> Icons.Outlined.Notifications
+                        PanelActionId.OS_QS -> Icons.Outlined.Tune
+                        PanelActionId.CLEAR_ALL -> Icons.Outlined.DeleteSweep
+                        PanelActionId.SCREENSHOT -> Icons.Outlined.Screenshot
+                        PanelActionId.LOCK -> Icons.Outlined.Lock
+                        PanelActionId.SHADE_SETUP -> Icons.Outlined.Tune
+                        PanelActionId.SETTINGS -> Icons.Outlined.Settings
+                    }
+                    SmallHudBadge(
+                        label = actionId.label,
+                        active = isActive,
+                        isRisky = actionId == PanelActionId.CLEAR_ALL || actionId == PanelActionId.LOCK,
+                        icon = icon,
+                        onClick = { executePanelAction(actionId) },
+                    )
+                }
+                SmallHudBadge(
+                    label = if (actionsEditMode) "DONE" else "BAR",
+                    active = actionsEditMode,
+                    icon = Icons.Outlined.Tune,
+                    onClick = {
+                        onHapticPulse(false)
+                        actionsEditMode = !actionsEditMode
+                    },
+                )
+            }
+            if (actionsEditMode) {
+                PanelActionBarCustomizer(
+                    activeActions = activePanelActions,
+                    position = panelActionBarPosition,
+                    onMove = { id, d -> onHapticPulse(false); onMovePanelAction(id, d) },
+                    onAdd = { id -> onHapticPulse(false); onAddPanelAction(id) },
+                    onRemove = { id -> onHapticPulse(false); onRemovePanelAction(id) },
+                    onReset = { onHapticPulse(false); onResetPanelActions() },
+                    onSelectPosition = { pos -> onHapticPulse(false); onChangePanelActionPosition(pos) },
+                    onClose = { onHapticPulse(false); actionsEditMode = false },
+                )
+            }
+        }
     }
 
     @Composable
@@ -290,62 +449,45 @@ fun NotificationPanelSheet(
                     onOpenShadeSetup()
                 },
             )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            if (panelActionBarPosition == PanelActionBarPosition.TOP ||
+                (panelActionBarPosition == PanelActionBarPosition.HIDDEN && actionsEditMode)
             ) {
-                SmallHudBadge(
-                    label = if (qsExpanded) "COMPACT" else "ALL QS",
-                    active = qsExpanded,
-                    icon = if (qsExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                    onClick = {
-                        onHapticPulse(false)
-                        qsExpanded = !qsExpanded
-                        if (!qsExpanded) qsEditMode = false
-                    },
-                )
-                SmallHudBadge(
-                    label = if (qsEditMode) "DONE QS" else "EDIT QS",
-                    active = qsEditMode,
-                    icon = Icons.Outlined.Edit,
-                    onClick = {
-                        onHapticPulse(false)
-                        qsEditMode = !qsEditMode
-                        if (qsEditMode) qsExpanded = true
-                    },
-                )
-                SmallHudBadge(
-                    label = "SYS PANEL",
-                    active = false,
-                    icon = Icons.Outlined.Notifications,
-                    onClick = {
-                        onHapticPulse(false)
-                        onOpenSystemPanel()
-                    },
-                )
-                SmallHudBadge(
-                    label = "OS QS",
-                    active = false,
-                    icon = Icons.Outlined.Tune,
-                    onClick = {
-                        onHapticPulse(false)
-                        onOpenSystemQsShade()
-                    },
-                )
-                SmallHudBadge(
-                    label = if (globalOverlayConnected) "OVERLAY ON" else "EVERY APP",
-                    active = globalOverlayConnected,
-                    icon = Icons.Outlined.Tune,
-                    onClick = {
-                        onHapticPulse(false)
-                        onOpenShadeSetup()
-                    },
-                )
+                RenderActionBarBlock()
             }
+        }
+    }
+
+    val normalizedQuery = notifSearchQuery.trim()
+    val filteredGroups = remember(groups, normalizedQuery) {
+        if (normalizedQuery.isEmpty()) groups
+        else groups.mapNotNull { g ->
+            val matched = g.entries.filter { e ->
+                e.appName.contains(normalizedQuery, ignoreCase = true) ||
+                    e.title.contains(normalizedQuery, ignoreCase = true) ||
+                    e.text.contains(normalizedQuery, ignoreCase = true) ||
+                    e.subText.contains(normalizedQuery, ignoreCase = true) ||
+                    e.messages.any { it.text.contains(normalizedQuery, ignoreCase = true) }
+            }
+            if (matched.isEmpty()) null else g.copy(entries = matched)
+        }
+    }
+    val filteredSilentGroups = remember(silentGroups, normalizedQuery) {
+        if (normalizedQuery.isEmpty()) silentGroups
+        else silentGroups.mapNotNull { g ->
+            val matched = g.entries.filter { e ->
+                e.appName.contains(normalizedQuery, ignoreCase = true) ||
+                    e.title.contains(normalizedQuery, ignoreCase = true) ||
+                    e.text.contains(normalizedQuery, ignoreCase = true)
+            }
+            if (matched.isEmpty()) null else g.copy(entries = matched)
+        }
+    }
+    val filteredHistory = remember(historyEntries, normalizedQuery) {
+        if (normalizedQuery.isEmpty()) historyEntries
+        else historyEntries.filter { h ->
+            h.appName.contains(normalizedQuery, ignoreCase = true) ||
+                h.title.contains(normalizedQuery, ignoreCase = true) ||
+                h.bodyText.contains(normalizedQuery, ignoreCase = true)
         }
     }
 
@@ -358,21 +500,74 @@ fun NotificationPanelSheet(
             .padding(horizontal = 12.dp, vertical = if (isLandscape) 6.dp else 10.dp),
         verticalArrangement = Arrangement.spacedBy(if (isLandscape) 5.dp else 8.dp),
     ) {
-        // Title bar: "System log"
-        AkWindowTitleBar(
-            title = "System log",
-            statusTag = when {
-                isLockScreenMode -> "${summary.totalCount} SEALED"
-                listenerAccessEnabled -> "${summary.totalCount} ACTIVE"
-                else -> "ACCESS OFF"
-            },
-            active = true,
-            trailingActionIcon = Icons.Outlined.Close,
-            onTrailingAction = {
-                onHapticPulse(false)
-                onClose()
-            },
-        )
+        // Title bar: "System log" (sweeping down here immediately hands off to Android System Panel)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(Unit) {
+                    var dragY = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { dragY = 0f },
+                        onVerticalDrag = { _, dy ->
+                            dragY += dy
+                            if (dragY > 10f) {
+                                sweepDownToSystemPx = dragY.coerceIn(0f, 160f)
+                            }
+                            if (dragY > 72f) {
+                                dragY = -999f
+                                sweepDownToSystemPx = 0f
+                                latestOnHapticPulse(false)
+                                latestOnOpenSystemPanel()
+                            }
+                        },
+                        onDragEnd = { sweepDownToSystemPx = 0f },
+                        onDragCancel = { sweepDownToSystemPx = 0f },
+                    )
+                },
+        ) {
+            AkWindowTitleBar(
+                title = "System log",
+                statusTag = when {
+                    isLockScreenMode -> "${summary.totalCount} SEALED"
+                    listenerAccessEnabled -> "${summary.totalCount} ACTIVE"
+                    else -> "ACCESS OFF"
+                },
+                active = true,
+                trailingActionIcon = Icons.Outlined.Close,
+                onTrailingAction = {
+                    onHapticPulse(false)
+                    onClose()
+                },
+            )
+        }
+
+        if (sweepDownToSystemPx > 14f) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.8.dp, tokens.accentColor, NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp))
+                    .background(AkColors.NavyTranslucent)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (sweepDownToSystemPx >= 80f) {
+                        "RELEASE TO OPEN ANDROID SYSTEM PANEL"
+                    } else {
+                        "↓ SWEEP DOWN FOR SYSTEM PANEL"
+                    },
+                    style = styles.consoleCaption.copy(fontSize = 9.sp),
+                    color = tokens.accentColor,
+                )
+                LinearProgressIndicator(
+                    progress = { (sweepDownToSystemPx / 90f).coerceIn(0f, 1f) },
+                    color = tokens.accentColor,
+                    trackColor = AkColors.Line,
+                    modifier = Modifier.width(64.dp).height(3.dp),
+                )
+            }
+        }
 
         if (!isLandscape) {
             RenderHeaderAndQuickActions()
@@ -380,9 +575,11 @@ fun NotificationPanelSheet(
 
         // Scrollable Unified Quick Settings + System Sliders + Media + Notification Feed
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
+                .fillMaxWidth()
+                .nestedScroll(sweepDownNestedScroll),
             verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 8.dp),
         ) {
             if (isLandscape) {
@@ -474,6 +671,22 @@ fun NotificationPanelSheet(
                                     onBrightnessChange(next)
                                 },
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOf(0.15f to "15%", 0.50f to "50%", 1.0f to "100%").forEach { (frac, label) ->
+                                    val selected = kotlin.math.abs(controlsSnapshot.brightnessFraction - frac) < 0.08f
+                                    SmallHudBadge(
+                                        label = "BR $label",
+                                        active = selected,
+                                        onClick = {
+                                            onHapticPulse(false)
+                                            onBrightnessChange(frac)
+                                        },
+                                    )
+                                }
+                            }
 
                             BarSliderRow(
                                 label = "MEDIA VOL",
@@ -561,6 +774,94 @@ fun NotificationPanelSheet(
                         onMediaOpenApp()
                     },
                 )
+            }
+
+            if (quickNoteOpen && !isLockScreenMode) {
+                item(key = "shade_quick_note") {
+                    AkFramedPanel(modifier = Modifier.fillMaxWidth(), active = true, contentPadding = 8.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "QUICK SCRATCHPAD NOTE",
+                                    style = styles.consoleCaption,
+                                    color = tokens.accentColor,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    SmallHudBadge(
+                                        label = "SAVE",
+                                        active = true,
+                                        onClick = {
+                                            onHapticPulse(false)
+                                            onSaveQuickNote(noteDraft)
+                                        },
+                                    )
+                                    SmallHudBadge(
+                                        label = "CLOSE",
+                                        active = false,
+                                        onClick = { quickNoteOpen = false },
+                                    )
+                                }
+                            }
+                            AkSearchBox(
+                                query = noteDraft,
+                                onQueryChange = { noteDraft = it },
+                                placeholder = "JOT QUICK NOTE / COMMAND / NUMBER...",
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (pinnedAppsOpen && !isLockScreenMode && pinnedApps.isNotEmpty()) {
+                item(key = "shade_pinned_apps") {
+                    AkFramedPanel(modifier = Modifier.fillMaxWidth(), contentPadding = 8.dp) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "PINNED APPS (${pinnedApps.size})",
+                                style = styles.consoleCaption.copy(fontSize = 9.sp),
+                                color = tokens.accentColor,
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                pinnedApps.forEach { app ->
+                                    SmallHudBadge(
+                                        label = app.label,
+                                        active = false,
+                                        icon = Icons.Outlined.Apps,
+                                        onClick = {
+                                            onHapticPulse(false)
+                                            onLaunchPinnedApp(app.packageName)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (panelActionBarPosition == PanelActionBarPosition.MIDDLE) {
+                item(key = "middle_action_bar") {
+                    RenderActionBarBlock()
+                }
+            }
+
+            if (searchNotifsOpen) {
+                item(key = "notif_search_box") {
+                    AkSearchBox(
+                        query = notifSearchQuery,
+                        onQueryChange = { notifSearchQuery = it },
+                        placeholder = "FILTER NOTIFICATIONS OR HISTORY...",
+                    )
+                }
             }
 
             item(key = "notif_stream_header") {
@@ -719,7 +1020,7 @@ fun NotificationPanelSheet(
                     }
                 }
             } else if (filterTab == NotificationFilterTab.HISTORY) {
-                if (historyEntries.isEmpty()) {
+                if (filteredHistory.isEmpty()) {
                     item(key = "empty_history") {
                         AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
                             Box(
@@ -729,7 +1030,11 @@ fun NotificationPanelSheet(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = "NO LOCAL NOTIFICATION HISTORY RECORDED YET",
+                                    text = if (normalizedQuery.isNotEmpty()) {
+                                        "NO HISTORY MATCHES '$normalizedQuery'"
+                                    } else {
+                                        "NO LOCAL NOTIFICATION HISTORY RECORDED YET"
+                                    },
                                     style = styles.consoleLine,
                                     color = AkColors.TextMuted,
                                 )
@@ -737,7 +1042,7 @@ fun NotificationPanelSheet(
                         }
                     }
                 } else {
-                    items(historyEntries, key = { it.historyKey }) { item ->
+                    items(filteredHistory, key = { it.historyKey }) { item ->
                         NotificationHistoryCard(
                             item = item,
                             timeFormatter = timeFormatter,
@@ -765,7 +1070,7 @@ fun NotificationPanelSheet(
                         }
                     }
                 }
-            } else if (groups.isEmpty() && silentGroups.isEmpty()) {
+            } else if (filteredGroups.isEmpty() && filteredSilentGroups.isEmpty()) {
                 item(key = "empty_notifications") {
                     AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
                         Box(
@@ -775,7 +1080,9 @@ fun NotificationPanelSheet(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = when (filterTab) {
+                                text = if (normalizedQuery.isNotEmpty()) {
+                                    "NO NOTIFICATIONS MATCH '$normalizedQuery'"
+                                } else when (filterTab) {
                                     NotificationFilterTab.ALL -> "NO ACTIVE SYSTEM NOTIFICATIONS"
                                     NotificationFilterTab.CONVERSATIONS -> "NO ACTIVE CONVERSATION NOTIFICATIONS"
                                     NotificationFilterTab.REPLIES -> "NO REPLY-ENABLED NOTIFICATIONS"
@@ -791,7 +1098,7 @@ fun NotificationPanelSheet(
                 }
             } else {
                 // Primary section (Alerting / Pinned / Conversations / Filtered Tab)
-                items(groups, key = { "pri_${it.packageName}" }) { group ->
+                items(filteredGroups, key = { "pri_${it.packageName}" }) { group ->
                     AppNotificationGroupCard(
                         group = group,
                         timeFormatter = timeFormatter,
@@ -808,9 +1115,9 @@ fun NotificationPanelSheet(
                 }
 
                 // Dedicated Collapsible Silent Section in ALL mode
-                if (filterTab == NotificationFilterTab.ALL && silentGroups.isNotEmpty()) {
+                if (filterTab == NotificationFilterTab.ALL && filteredSilentGroups.isNotEmpty()) {
                     item(key = "silent_section_header") {
-                        val silentCount = silentGroups.sumOf { it.entries.size }
+                        val silentCount = filteredSilentGroups.sumOf { it.entries.size }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -865,7 +1172,7 @@ fun NotificationPanelSheet(
                     }
 
                     if (silentSectionExpanded) {
-                        items(silentGroups, key = { "sil_${it.packageName}" }) { group ->
+                        items(filteredSilentGroups, key = { "sil_${it.packageName}" }) { group ->
                             AppNotificationGroupCard(
                                 group = group,
                                 timeFormatter = timeFormatter,
@@ -883,6 +1190,10 @@ fun NotificationPanelSheet(
                     }
                 }
             }
+        }
+
+        if (panelActionBarPosition == PanelActionBarPosition.BOTTOM) {
+            RenderActionBarBlock()
         }
 
         // Swipe-up handle to close System log smoothly following finger
@@ -1665,72 +1976,90 @@ private fun ShadeHudHeaderDeck(
             )
         }
 
-        // Battery tile
+        // Battery tile (circle mini gauge / % + temperature)
         HeaderStatusTile(
             accentColor = accentColor,
             glowEnabled = glowEnabled,
             active = telemetry.isCharging,
             risky = lowBattery,
             modifier = Modifier
-                .weight(0.82f)
+                .weight(0.84f)
                 .height(44.dp),
             onClick = onBatteryClick,
         ) { highlighted ->
-            val tint = when {
-                lowBattery -> AkColors.Red
-                highlighted -> accentColor
-                else -> AkColors.SoftCyan
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                CircularBatteryGauge(
+                    percent = telemetry.batteryPercent,
+                    isCharging = telemetry.isCharging,
+                    accentColor = accentColor,
+                )
+                Column(horizontalAlignment = Alignment.Start) {
+                    Text(
+                        text = if (telemetry.isCharging) "CHG" else "BAT",
+                        style = styles.consoleCaption.copy(fontSize = 7.sp, lineHeight = 8.sp),
+                        color = if (lowBattery) AkColors.Red else if (highlighted) accentColor else AkColors.SoftCyan,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = if (telemetry.batteryTempC > 0f) {
+                            "${telemetry.batteryTempC.roundToInt()}°C"
+                        } else {
+                            "${telemetry.batteryPercent}%"
+                        },
+                        style = styles.consoleCaption.copy(fontSize = 8.sp, lineHeight = 9.sp),
+                        color = if (lowBattery) AkColors.Red else AkColors.Text,
+                        maxLines = 1,
+                    )
+                }
             }
-            Icon(
-                imageVector = if (telemetry.isCharging) {
-                    Icons.Outlined.BatteryChargingFull
-                } else {
-                    Icons.Outlined.BatteryFull
-                },
-                contentDescription = "Battery",
-                tint = tint,
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                text = "${telemetry.batteryPercent}%${if (telemetry.isCharging) "+" else ""}",
-                style = styles.consoleCaption.copy(fontSize = 10.sp),
-                color = if (lowBattery) AkColors.Red else if (highlighted) accentColor else AkColors.Text,
-                maxLines = 1,
-            )
         }
 
-        // Network tile
+        // Network tile (Dual-SIM 1-col + Wi-Fi arcs + live throughput)
         HeaderStatusTile(
             accentColor = accentColor,
             glowEnabled = glowEnabled,
             active = netConnected && controls.wifiEnabled || (netConnected && !controls.airplaneModeEnabled),
             risky = controls.airplaneModeEnabled,
             modifier = Modifier
-                .weight(0.85f)
+                .weight(1.02f)
                 .height(44.dp),
             onClick = onNetworkClick,
             onLongClick = onNetworkLongPress,
         ) { highlighted ->
-            val tint = if (controls.airplaneModeEnabled) {
-                AkColors.Red
-            } else if (highlighted) {
-                accentColor
-            } else {
-                AkColors.SoftCyan
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    DualSimColumnMeter(
+                        simSlots = telemetry.simSlots,
+                        accentColor = accentColor,
+                    )
+                    WifiSignalGlyph(
+                        wifiConnected = telemetry.wifiConnected,
+                        signalLevel = telemetry.wifiSignalLevel,
+                        accentColor = accentColor,
+                    )
+                }
+                val speedText = when {
+                    controls.airplaneModeEnabled -> "AIRPLANE"
+                    telemetry.rxBytesPerSec >= 1024L -> "↓${TrafficSpeedFormatter.formatRate(telemetry.rxBytesPerSec)}"
+                    else -> netLabel
+                }
+                Text(
+                    text = speedText,
+                    style = styles.consoleCaption.copy(fontSize = 7.5.sp, lineHeight = 8.sp),
+                    color = if (controls.airplaneModeEnabled) AkColors.Red else if (highlighted) accentColor else AkColors.Text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Icon(
-                imageVector = if (netConnected) Icons.Outlined.Wifi else Icons.Outlined.WifiOff,
-                contentDescription = "Network",
-                tint = tint,
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                text = netLabel,
-                style = styles.consoleCaption.copy(fontSize = 9.sp),
-                color = if (controls.airplaneModeEnabled) AkColors.Red else if (highlighted) accentColor else AkColors.Text,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
 
         // Settings button
@@ -2884,6 +3213,144 @@ private fun NotificationEntryRow(
                         tint = AkColors.Cyan,
                         modifier = Modifier.size(16.dp),
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelActionBarCustomizer(
+    activeActions: List<PanelActionId>,
+    position: PanelActionBarPosition,
+    onMove: (PanelActionId, Int) -> Unit,
+    onAdd: (PanelActionId) -> Unit,
+    onRemove: (PanelActionId) -> Unit,
+    onReset: () -> Unit,
+    onSelectPosition: (PanelActionBarPosition) -> Unit,
+    onClose: () -> Unit,
+) {
+    val styles = LocalAkTextStyles.current
+    val tokens = LocalAkHudTokens.current
+    val available = PanelActionSpecRegistry.availableToAdd(activeActions)
+
+    AkFramedPanel(modifier = Modifier.fillMaxWidth(), active = true, contentPadding = 8.dp) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "ACTION BAR & POSITION (${position.label.uppercase(Locale.US)})",
+                    style = styles.consoleCaption,
+                    color = tokens.accentColor,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SmallHudBadge(
+                        label = "RESET",
+                        active = false,
+                        icon = Icons.Outlined.Refresh,
+                        onClick = onReset,
+                    )
+                    SmallHudBadge(
+                        label = "DONE",
+                        active = true,
+                        onClick = onClose,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "POS:",
+                    style = styles.consoleCaption.copy(fontSize = 9.sp),
+                    color = AkColors.SoftCyan,
+                )
+                PanelActionBarPosition.entries.forEach { pos ->
+                    SmallHudBadge(
+                        label = pos.label.uppercase(Locale.US),
+                        active = pos == position,
+                        onClick = { onSelectPosition(pos) },
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                activeActions.forEachIndexed { idx, action ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(0.7.dp, AkColors.LineSubtle, NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp))
+                            .background(AkColors.PanelTranslucent)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${idx + 1}. ${action.label}",
+                            style = styles.consoleCaption,
+                            color = AkColors.Text,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (idx > 0) {
+                                SmallHudBadge(
+                                    label = "UP",
+                                    active = false,
+                                    icon = Icons.Outlined.KeyboardArrowUp,
+                                    onClick = { onMove(action, -1) },
+                                )
+                            }
+                            if (idx < activeActions.lastIndex) {
+                                SmallHudBadge(
+                                    label = "DN",
+                                    active = false,
+                                    icon = Icons.Outlined.KeyboardArrowDown,
+                                    onClick = { onMove(action, 1) },
+                                )
+                            }
+                            SmallHudBadge(
+                                label = "RM",
+                                active = false,
+                                isRisky = true,
+                                icon = Icons.Outlined.DeleteOutline,
+                                onClick = { onRemove(action) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (available.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "ADD:",
+                        style = styles.consoleCaption.copy(fontSize = 9.sp),
+                        color = AkColors.SoftCyan,
+                    )
+                    available.forEach { addId ->
+                        SmallHudBadge(
+                            label = "+ ${addId.label}",
+                            active = false,
+                            icon = Icons.Outlined.Add,
+                            onClick = { onAdd(addId) },
+                        )
+                    }
                 }
             }
         }

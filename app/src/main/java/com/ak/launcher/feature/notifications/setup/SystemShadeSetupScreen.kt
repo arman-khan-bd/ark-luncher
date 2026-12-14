@@ -1,6 +1,9 @@
 package com.ak.launcher.feature.notifications.setup
 
+import android.Manifest
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,6 +56,7 @@ import com.ak.launcher.core.designsystem.components.AkCommandRow
 import com.ak.launcher.core.designsystem.components.AkFramedPanel
 import com.ak.launcher.core.designsystem.components.AkWindowTitleBar
 import com.ak.launcher.core.model.AccentPreset
+import com.ak.launcher.feature.notifications.PanelActionBarPosition
 import com.ak.launcher.feature.notifications.ShizukuStatus
 import kotlin.math.roundToInt
 
@@ -67,6 +71,10 @@ fun SystemShadeSetupScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val perms = uiState.permissions
     val prefs = uiState.preferences
+
+    val phonePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { viewModel.refreshPermissions() }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -274,6 +282,52 @@ fun SystemShadeSetupScreen(
                         active = prefs.shadeAllowOnLockScreen,
                         onClick = { viewModel.setShadeAllowOnLockScreen(!prefs.shadeAllowOnLockScreen) },
                     )
+                    AkCommandRow(
+                        command = "Custom HUD Status Bar (Notif Icons, Clock, Dual-SIM, Wi-Fi, Battery Ring)",
+                        metaTag = if (prefs.statusBarEnabled) "ON" else "OFF",
+                        leadingIcon = Icons.Outlined.Tune,
+                        active = prefs.statusBarEnabled,
+                        onClick = { viewModel.setStatusBarEnabled(!prefs.statusBarEnabled) },
+                    )
+                    AkCommandRow(
+                        command = "Hide System Status Bar (Replace Across Apps via Overlay)",
+                        metaTag = if (prefs.hideSystemStatusBar) "ON" else "OFF",
+                        leadingIcon = Icons.Outlined.Lock,
+                        active = prefs.hideSystemStatusBar,
+                        onClick = { viewModel.setHideSystemStatusBar(!prefs.hideSystemStatusBar) },
+                    )
+                    AkCommandRow(
+                        command = "Left Notification Icons in Custom Status Bar",
+                        metaTag = if (prefs.statusBarShowNotifIcons) "ON" else "OFF",
+                        leadingIcon = Icons.Outlined.Notifications,
+                        active = prefs.statusBarShowNotifIcons,
+                        onClick = { viewModel.setStatusBarShowNotifIcons(!prefs.statusBarShowNotifIcons) },
+                    )
+                    Text(
+                        text = "PANEL ACTION BAR POSITION",
+                        style = styles.consoleCaption,
+                        color = AkColors.SoftCyan,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PanelActionBarPosition.entries.forEach { pos ->
+                            val selected = prefs.panelActionBarPosition == pos
+                            val shape = NotchedCornerShape(6.dp, 0.dp, 6.dp, 0.dp)
+                            Text(
+                                text = pos.label.uppercase(),
+                                style = styles.consoleCaption,
+                                color = if (selected) AkColors.Cyan else AkColors.Text,
+                                modifier = Modifier
+                                    .clip(shape)
+                                    .background(if (selected) AkColors.NavyTranslucent else AkColors.PanelTranslucent, shape)
+                                    .border(0.9.dp, if (selected) AkColors.Cyan else AkColors.Line, shape)
+                                    .clickable { viewModel.setPanelActionBarPosition(pos) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
                     if (perms.accessibilityConnected) {
                         AkCommandRow(
                             command = "Test Global Overlay Panel Now",
@@ -414,6 +468,29 @@ fun SystemShadeSetupScreen(
                         leadingIcon = Icons.Outlined.DoNotDisturbOn,
                         active = perms.dndPolicyGranted,
                         onClick = viewModel::openDndPolicySettings,
+                    )
+                }
+            }
+
+            // Step 5B: Optional Phone State for Dual-SIM & Per-SIM Signal Strength
+            AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "STEP 5B // DUAL-SIM & SIGNAL TELEMETRY (OPTIONAL)",
+                        style = styles.menuItem,
+                        color = AkColors.Cyan,
+                    )
+                    Text(
+                        text = "Shows real SIM 1 / SIM 2 strength bars in one column and highlights whichever SIM has mobile data active. If denied, the bar falls back cleanly to single-carrier signal mode.",
+                        style = styles.consoleLine,
+                        color = AkColors.SoftCyan,
+                    )
+                    AkCommandRow(
+                        command = "Allow Read Phone State (Dual-SIM Signal)",
+                        metaTag = if (perms.phoneStateGranted) "GRANTED" else "REQUEST",
+                        leadingIcon = Icons.Outlined.Tune,
+                        active = perms.phoneStateGranted,
+                        onClick = { phonePermLauncher.launch(arrayOf(Manifest.permission.READ_PHONE_STATE)) },
                     )
                 }
             }

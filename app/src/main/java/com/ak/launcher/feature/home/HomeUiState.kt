@@ -79,6 +79,11 @@ data class HomeUiState(
     val systemControls: SystemControlsSnapshot = SystemControlsSnapshot(),
     val activeQsTiles: List<com.ak.launcher.feature.notifications.QsTileId> =
         com.ak.launcher.feature.notifications.QsTileSpecRegistry.DEFAULT_ACTIVE_TILES,
+    val activePanelActions: List<com.ak.launcher.feature.notifications.PanelActionId> =
+        com.ak.launcher.feature.notifications.PanelActionSpecRegistry.DEFAULT_ACTIVE_ACTIONS,
+    val panelActionBarPosition: com.ak.launcher.feature.notifications.PanelActionBarPosition =
+        com.ak.launcher.feature.notifications.PanelActionBarPosition.TOP,
+    val shadeQuickNoteText: String = "",
     val panelMediaState: MediaControlState = MediaControlState(),
     val pages: List<List<HomeTileEntity>> = listOf(emptyList(), emptyList()),
     val currentPage: Int = 0,

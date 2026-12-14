@@ -15,6 +15,7 @@ import com.ak.launcher.core.database.entity.HomeTileEntity
 import com.ak.launcher.core.database.entity.HomeTileKind
 import com.ak.launcher.core.database.entity.NotificationHistoryEntity
 import com.ak.launcher.core.database.entity.PinnedAppEntity
+import com.ak.launcher.core.database.entity.QuickNoteEntity
 import com.ak.launcher.core.datastore.LauncherPreferences
 import com.ak.launcher.core.datastore.PreferencesManager
 import com.ak.launcher.core.model.GestureAction
@@ -44,6 +45,9 @@ import com.ak.launcher.feature.notifications.NotificationFilterTab
 import com.ak.launcher.feature.notifications.NotificationRepository
 import com.ak.launcher.feature.notifications.NotificationShadeLogic
 import com.ak.launcher.feature.notifications.NotificationShadeSummary
+import com.ak.launcher.feature.notifications.PanelActionBarPosition
+import com.ak.launcher.feature.notifications.PanelActionId
+import com.ak.launcher.feature.notifications.PanelActionSpecRegistry
 import com.ak.launcher.feature.notifications.QsDispatchOutcome
 import com.ak.launcher.feature.notifications.QsTileId
 import com.ak.launcher.feature.notifications.QsTileSpecRegistry
@@ -64,6 +68,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -87,7 +92,7 @@ class HomeViewModel @Inject constructor(
     pinnedAppDao: PinnedAppDao,
     private val customCommandDao: CustomCommandDao,
     private val commandMacroDao: CommandMacroDao,
-    homeWidgetDao: HomeWidgetDao,
+    private val homeWidgetDao: HomeWidgetDao,
     private val appLayoutRepository: AppLayoutRepository,
     telemetryRepository: DeviceTelemetryRepository,
     private val actionController: DeviceActionController,
@@ -385,6 +390,7 @@ class HomeViewModel @Inject constructor(
         val summary: NotificationShadeSummary,
         val controls: SystemControlsSnapshot,
         val mediaState: MediaControlState,
+        val quickNoteText: String,
     )
 
     private data class ExtrasBundle(
@@ -436,9 +442,9 @@ class HomeViewModel @Inject constructor(
         systemPanelController.snapshotChangesFlow,
         manualControlsOverride,
         liveMediaStateFlow,
-        globalShadeConnected,
-    ) { showPanel, sysSnap, manual, media, shadeConnected ->
-        Five(showPanel, manual ?: sysSnap, media, shadeConnected, Unit)
+        combine(globalShadeConnected, homeWidgetDao.observeQuickNote().map { it?.content.orEmpty() }) { s, n -> s to n },
+    ) { showPanel, sysSnap, manual, media, (shadeConnected, noteText) ->
+        Five(showPanel, manual ?: sysSnap, media, shadeConnected, noteText)
     }
 
     private val panelRulesAndSnoozeFlow = combine(
@@ -502,6 +508,7 @@ class HomeViewModel @Inject constructor(
             summary = summary,
             controls = ctrl.second,
             mediaState = ctrl.third,
+            quickNoteText = ctrl.fifth,
         )
     }
 
@@ -581,6 +588,9 @@ class HomeViewModel @Inject constructor(
             notificationSummary = panel.summary,
             systemControls = panel.controls,
             activeQsTiles = QsTileSpecRegistry.parseTileIds(prefs.qsTileOrderSerialized),
+            activePanelActions = PanelActionSpecRegistry.parseActionIds(prefs.panelActionOrderSerialized),
+            panelActionBarPosition = prefs.panelActionBarPosition,
+            shadeQuickNoteText = panel.quickNoteText,
             panelMediaState = panel.mediaState,
             pages = pages,
             currentPage = layout.page.coerceIn(0, pages.lastIndex),
@@ -748,7 +758,7 @@ class HomeViewModel @Inject constructor(
 
     fun openPanelSystemNotificationShade() {
         showSystemLogPanel.value = false
-        if (!AkAccessibilityService.openSystemNotifications()) {
+        if (!actionController.expandSystemNotificationShade()) {
             _navigationEvents.trySend(HomeNavigationEvent.OpenShadeSetup)
         }
     }
@@ -826,6 +836,63 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesManager.setQsTileOrderSerialized("")
         }
+    }
+
+    fun movePanelAction(action: PanelActionId, delta: Int) {
+        viewModelScope.launch {
+            val next = PanelActionSpecRegistry.moveAction(uiState.value.activePanelActions, action, delta)
+            preferencesManager.setPanelActionOrderSerialized(PanelActionSpecRegistry.serializeActionIds(next))
+        }
+    }
+
+    fun addPanelAction(action: PanelActionId) {
+        viewModelScope.launch {
+            val next = PanelActionSpecRegistry.addAction(uiState.value.activePanelActions, action)
+            preferencesManager.setPanelActionOrderSerialized(PanelActionSpecRegistry.serializeActionIds(next))
+        }
+    }
+
+    fun removePanelAction(action: PanelActionId) {
+        viewModelScope.launch {
+            val next = PanelActionSpecRegistry.removeAction(uiState.value.activePanelActions, action)
+            preferencesManager.setPanelActionOrderSerialized(PanelActionSpecRegistry.serializeActionIds(next))
+        }
+    }
+
+    fun resetPanelActions() {
+        viewModelScope.launch {
+            preferencesManager.setPanelActionOrderSerialized("")
+        }
+    }
+
+    fun changePanelActionPosition(position: PanelActionBarPosition) {
+        viewModelScope.launch {
+            preferencesManager.setPanelActionBarPosition(position)
+        }
+    }
+
+    fun saveQuickNoteFromShade(content: String) {
+        viewModelScope.launch {
+            homeWidgetDao.saveQuickNote(
+                QuickNoteEntity(
+                    id = 1,
+                    content = content.take(4000),
+                    updatedAtEpochMs = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    fun launchPinnedAppFromShade(packageName: String) {
+        if (actionController.launchPackage(packageName)) {
+            showSystemLogPanel.value = false
+            viewModelScope.launch { appLayoutRepository.recordAppLaunch(packageName) }
+        }
+    }
+
+    fun openLauncherSettingsFromShade() {
+        showSystemLogPanel.value = false
+        _navigationEvents.trySend(HomeNavigationEvent.OpenSettings)
     }
 
     fun requestOrOpenShizuku() {

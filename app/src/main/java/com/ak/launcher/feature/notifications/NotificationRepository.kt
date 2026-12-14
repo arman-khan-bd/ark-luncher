@@ -106,6 +106,13 @@ data class SnoozedNotificationModel(
     val isSystemSnooze: Boolean = true,
 )
 
+data class StatusBarNotificationIcon(
+    val packageName: String,
+    val appName: String,
+    val icon: ImageBitmap?,
+    val count: Int,
+)
+
 @Singleton
 class NotificationRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -133,6 +140,9 @@ class NotificationRepository @Inject constructor(
 
     private val _groups = MutableStateFlow<List<AppNotificationGroup>>(emptyList())
     val groups: StateFlow<List<AppNotificationGroup>> = _groups.asStateFlow()
+
+    private val _statusBarIcons = MutableStateFlow<List<StatusBarNotificationIcon>>(emptyList())
+    val statusBarIcons: StateFlow<List<StatusBarNotificationIcon>> = _statusBarIcons.asStateFlow()
 
     private val _snoozed = MutableStateFlow<List<SnoozedNotificationModel>>(emptyList())
     val snoozed: StateFlow<List<SnoozedNotificationModel>> = _snoozed.asStateFlow()
@@ -180,6 +190,7 @@ class NotificationRepository @Inject constructor(
             refreshFromAttachedListener()
         } else {
             _groups.value = emptyList()
+            _statusBarIcons.value = emptyList()
             _snoozed.value = localSnoozedEntries.values.toList()
         }
     }
@@ -235,6 +246,21 @@ class NotificationRepository @Inject constructor(
                 )
 
             _groups.value = grouped
+            val mutedSet = _mutedPackages.value
+            val locallySnoozed = localSnoozedEntries.keys
+            _statusBarIcons.value = grouped
+                .filter { it.packageName !in mutedSet }
+                .mapNotNull { group ->
+                    val visibleCount = group.entries.count { it.key !in locallySnoozed }
+                    if (visibleCount <= 0) null
+                    else StatusBarNotificationIcon(
+                        packageName = group.packageName,
+                        appName = group.appName,
+                        icon = group.appIcon,
+                        count = visibleCount,
+                    )
+                }
+                .take(6)
             refreshSnoozedSnapshot()
             persistActiveHistory(entries)
         }

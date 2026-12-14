@@ -5,9 +5,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -27,6 +29,8 @@ fun AkNavHost(
     themeMode: LauncherThemeMode,
     pendingRoute: String? = null,
     onPendingRouteConsumed: () -> Unit = {},
+    extraTopPaddingDp: Int = 0,
+    openShadeSignal: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val navController = rememberNavController()
@@ -44,11 +48,14 @@ fun AkNavHost(
         NavHost(
             navController = navController,
             startDestination = AkRoute.Home.route,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = extraTopPaddingDp.dp),
         ) {
             composable(AkRoute.Home.route) {
                 HomeScreen(
                     themeMode = themeMode,
+                    openShadeSignal = openShadeSignal,
                     onOpenAppMenu = { navController.navigate(AkRoute.AppMenu.route) },
                     onOpenWidgets = { navController.navigate(AkRoute.Widgets.route) },
                     onOpenContacts = { navController.navigate(AkRoute.Contacts.route) },

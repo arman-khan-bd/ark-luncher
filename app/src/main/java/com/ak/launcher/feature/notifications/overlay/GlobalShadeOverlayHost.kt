@@ -33,11 +33,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ak.launcher.MainActivity
+import com.ak.launcher.core.database.dao.HomeWidgetDao
+import com.ak.launcher.core.database.dao.PinnedAppDao
 import com.ak.launcher.core.database.entity.AppNotificationRuleEntity
 import com.ak.launcher.core.database.entity.NotificationHistoryEntity
+import com.ak.launcher.core.database.entity.PinnedAppEntity
+import com.ak.launcher.core.database.entity.QuickNoteEntity
 import com.ak.launcher.core.datastore.LauncherPreferences
 import com.ak.launcher.core.datastore.PreferencesManager
 import com.ak.launcher.core.system.AkAccessibilityService
@@ -46,11 +51,15 @@ import com.ak.launcher.core.system.DeviceTelemetry
 import com.ak.launcher.core.system.DeviceTelemetryRepository
 import com.ak.launcher.core.designsystem.AkLauncherTheme
 import com.ak.launcher.feature.keyboard.AkHaptics
+import com.ak.launcher.feature.notifications.AkCustomStatusBar
 import com.ak.launcher.feature.notifications.NotificationEntryModel
 import com.ak.launcher.feature.notifications.NotificationFilterTab
 import com.ak.launcher.feature.notifications.NotificationPanelSheet
 import com.ak.launcher.feature.notifications.NotificationRepository
 import com.ak.launcher.feature.notifications.NotificationShadeLogic
+import com.ak.launcher.feature.notifications.PanelActionBarPosition
+import com.ak.launcher.feature.notifications.PanelActionId
+import com.ak.launcher.feature.notifications.PanelActionSpecRegistry
 import com.ak.launcher.feature.notifications.QsDispatchOutcome
 import com.ak.launcher.feature.notifications.QsTileId
 import com.ak.launcher.feature.notifications.QsTileSpecRegistry
@@ -73,6 +82,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 @EntryPoint
@@ -85,6 +95,8 @@ interface ShadeOverlayEntryPoint {
     fun telemetryRepository(): DeviceTelemetryRepository
     fun mediaControlRepository(): MediaControlRepository
     fun akHaptics(): AkHaptics
+    fun homeWidgetDao(): HomeWidgetDao
+    fun pinnedAppDao(): PinnedAppDao
 }
 
 /**
@@ -111,6 +123,8 @@ class GlobalShadeOverlayHost(
     private val telemetryRepository = entryPoint.telemetryRepository()
     private val mediaControlRepository = entryPoint.mediaControlRepository()
     private val akHaptics = entryPoint.akHaptics()
+    private val homeWidgetDao = entryPoint.homeWidgetDao()
+    private val pinnedAppDao = entryPoint.pinnedAppDao()
 
     private val currentPrefs = MutableStateFlow(preferencesManager.defaultSnapshot())
     private val currentTelemetry = MutableStateFlow(DeviceTelemetry())
@@ -120,6 +134,9 @@ class GlobalShadeOverlayHost(
     private val currentLockScreenActive = MutableStateFlow(false)
 
     private var triggerView: FrameLayout? = null
+    private var triggerComposeView: ComposeView? = null
+    private var triggerLifecycleOwner: OverlayLifecycleOwner? = null
+    private var triggerTelemetryJob: Job? = null
     private var panelRoot: ShadeRootFrameLayout? = null
     private var scrimView: View? = null
     private var sheetWrapper: FrameLayout? = null
@@ -132,6 +149,7 @@ class GlobalShadeOverlayHost(
     private var isDismissing = false
     private var isDestroyed = false
     private var isStarted = false
+    private var isScreenInteractive = true
     private var isFullscreenImmersive = false
     private var triggerSlopMultiplier = 1.0f
     private var attachRetryCount = 0
@@ -151,11 +169,17 @@ class GlobalShadeOverlayHost(
                 when {
                     shouldAttachTrigger && triggerView == null -> attachTriggerStrip(prefs)
                     !shouldAttachTrigger && triggerView != null -> removeTriggerStrip()
-                    shouldAttachTrigger && (
-                        prev.shadeTriggerHeightDp != prefs.shadeTriggerHeightDp ||
+                    shouldAttachTrigger -> {
+                        if (prev.shadeTriggerHeightDp != prefs.shadeTriggerHeightDp ||
                             prev.shadeCompactInFullscreen != prefs.shadeCompactInFullscreen ||
+                            prev.statusBarEnabled != prefs.statusBarEnabled ||
+                            prev.hideSystemStatusBar != prefs.hideSystemStatusBar ||
                             !prev.globalShadeOverlayEnabled || !prev.notificationPanelEnabled
-                        ) -> updateTriggerGeometry()
+                        ) {
+                            updateTriggerGeometry()
+                        }
+                        syncTriggerStatusBarVisibility()
+                    }
                 }
             }
         }
@@ -229,12 +253,24 @@ class GlobalShadeOverlayHost(
             override fun onReceive(context: Context?, intent: Intent?) {
                 when (intent?.action) {
                     Intent.ACTION_SCREEN_OFF -> {
-                        mainHandler.post { detachPanelImmediately() }
+                        mainHandler.post {
+                            isScreenInteractive = false
+                            detachPanelImmediately()
+                            syncTriggerStatusBarVisibility()
+                        }
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        mainHandler.post {
+                            isScreenInteractive = true
+                            syncTriggerStatusBarVisibility()
+                        }
                     }
                     Intent.ACTION_USER_PRESENT -> {
                         mainHandler.post {
+                            isScreenInteractive = true
                             currentLockScreenActive.value = false
                             ensureTriggerAttached()
+                            syncTriggerStatusBarVisibility()
                             if (panelRoot != null) {
                                 currentControls.value = systemPanelController.readSnapshot()
                                 notificationRepository.refreshAccessStatus()
@@ -249,6 +285,7 @@ class GlobalShadeOverlayHost(
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
             addAction(Intent.ACTION_CONFIGURATION_CHANGED)
         }
@@ -279,7 +316,40 @@ class GlobalShadeOverlayHost(
             isLandscape = isLandscape,
             isFullscreenImmersive = isFullscreenImmersive,
             compactInFullscreen = prefs.shadeCompactInFullscreen,
+            fullWidthCustomStatusBar = prefs.statusBarEnabled && prefs.hideSystemStatusBar,
         )
+    }
+
+    private fun shouldShowCustomStatusBarOverlay(prefs: LauncherPreferences = currentPrefs.value): Boolean {
+        return prefs.statusBarEnabled &&
+            prefs.hideSystemStatusBar &&
+            !isFullscreenImmersive &&
+            isScreenInteractive
+    }
+
+    private fun startTriggerTelemetryIfNeeded() {
+        if (!shouldShowCustomStatusBarOverlay() || triggerView == null || isDestroyed) {
+            triggerTelemetryJob?.cancel()
+            triggerTelemetryJob = null
+            return
+        }
+        if (triggerTelemetryJob?.isActive == true) return
+        triggerTelemetryJob = hostScope.launch {
+            telemetryRepository.telemetryFlow.collectLatest { t ->
+                currentTelemetry.value = t
+            }
+        }
+    }
+
+    private fun syncTriggerStatusBarVisibility() {
+        val show = shouldShowCustomStatusBarOverlay()
+        triggerComposeView?.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            startTriggerTelemetryIfNeeded()
+        } else {
+            triggerTelemetryJob?.cancel()
+            triggerTelemetryJob = null
+        }
     }
 
     private fun attachTriggerStrip(prefs: LauncherPreferences) {
@@ -297,6 +367,8 @@ class GlobalShadeOverlayHost(
             private var downY = 0f
             private var dragging = false
             private var velocityTracker: VelocityTracker? = null
+
+            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean = true
 
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 val latestPrefs = currentPrefs.value
@@ -373,12 +445,53 @@ class GlobalShadeOverlayHost(
             }
         }
 
+        val triggerOwner = OverlayLifecycleOwner()
+        triggerLifecycleOwner = triggerOwner
+        triggerOwner.attachTo(trigger)
+
+        val barComposeView = ComposeView(serviceContext).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            visibility = if (shouldShowCustomStatusBarOverlay(prefs)) View.VISIBLE else View.GONE
+            setContent {
+                val p by currentPrefs.collectAsStateWithLifecycle(initialValue = LauncherPreferences())
+                val t by currentTelemetry.collectAsStateWithLifecycle()
+                val icons by notificationRepository.statusBarIcons.collectAsStateWithLifecycle()
+                val rawGroups by notificationRepository.groups.collectAsStateWithLifecycle()
+                val muted by notificationRepository.mutedPackages.collectAsStateWithLifecycle()
+                val totalNotifs = rawGroups.filter { it.packageName !in muted }.sumOf { it.entries.size }
+                val effectivePrefs = p.copy(accentPreset = p.shadeAccentPreset ?: p.accentPreset)
+                val barHeightDp = (readStatusBarHeightPx() / serviceContext.resources.displayMetrics.density)
+                    .coerceIn(22f, 44f).dp
+                AkLauncherTheme(preferences = effectivePrefs) {
+                    AkCustomStatusBar(
+                        telemetry = t,
+                        notificationIcons = icons,
+                        totalNotificationCount = totalNotifs,
+                        showNotificationIcons = p.statusBarShowNotifIcons,
+                        heightDp = barHeightDp,
+                        opaqueCover = true,
+                    )
+                }
+            }
+        }
+        triggerComposeView = barComposeView
+        trigger.addView(
+            barComposeView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
         trigger.contentDescription = "ak luncher status bar pull-down trigger"
         trigger.setOnApplyWindowInsetsListener { v, insets ->
             val hidden = isStatusBarHidden(insets)
             if (hidden != isFullscreenImmersive) {
                 isFullscreenImmersive = hidden
-                mainHandler.post { updateTriggerGeometry() }
+                mainHandler.post {
+                    updateTriggerGeometry()
+                    syncTriggerStatusBarVisibility()
+                }
             }
             v.onApplyWindowInsets(insets)
         }
@@ -390,11 +503,18 @@ class GlobalShadeOverlayHost(
 
                 override fun onViewDetachedFromWindow(v: View) {
                     if (triggerView === v) {
+                        triggerTelemetryJob?.cancel()
+                        triggerTelemetryJob = null
+                        triggerLifecycleOwner?.destroy()
+                        triggerLifecycleOwner = null
+                        triggerComposeView = null
                         triggerView = null
                     }
                 }
             },
         )
+
+        triggerOwner.moveToResumed()
 
         val added = runCatching {
             wm.addView(trigger, params)
@@ -402,10 +522,14 @@ class GlobalShadeOverlayHost(
             attachRetryCount = 0
             attachRetryRunnable?.let { mainHandler.removeCallbacks(it) }
             attachRetryRunnable = null
+            startTriggerTelemetryIfNeeded()
             true
         }.getOrDefault(false)
 
         if (!added) {
+            triggerComposeView = null
+            triggerLifecycleOwner?.destroy()
+            triggerLifecycleOwner = null
             scheduleTriggerAttachRetry()
         }
     }
@@ -451,10 +575,15 @@ class GlobalShadeOverlayHost(
     private fun removeTriggerStrip() {
         attachRetryRunnable?.let { mainHandler.removeCallbacks(it) }
         attachRetryRunnable = null
+        triggerTelemetryJob?.cancel()
+        triggerTelemetryJob = null
         val wm = windowManager ?: return
         val view = triggerView ?: return
         triggerView = null
+        triggerComposeView = null
         runCatching { wm.removeViewImmediate(view) }
+        triggerLifecycleOwner?.destroy()
+        triggerLifecycleOwner = null
     }
 
     private fun readStatusBarHeightPx(): Int {
@@ -613,7 +742,12 @@ class GlobalShadeOverlayHost(
                 val controls by currentControls.collectAsStateWithLifecycle()
                 val mediaState by currentMedia.collectAsStateWithLifecycle()
                 val isLocked by currentLockScreenActive.collectAsStateWithLifecycle()
+                val quickNoteText by homeWidgetDao.observeQuickNote().map { it?.content.orEmpty() }
+                    .collectAsStateWithLifecycle(initialValue = "")
+                val pinnedApps by pinnedAppDao.observePinnedApps()
+                    .collectAsStateWithLifecycle(initialValue = emptyList<PinnedAppEntity>())
                 val activeQsTiles = QsTileSpecRegistry.parseTileIds(prefs.qsTileOrderSerialized)
+                val activePanelActions = PanelActionSpecRegistry.parseActionIds(prefs.panelActionOrderSerialized)
 
                 val summary = NotificationShadeLogic.summarizeGroups(
                     groups = rawGroups,
@@ -648,9 +782,13 @@ class GlobalShadeOverlayHost(
                         torchEnabled = torchEnabled,
                         controlsSnapshot = controls,
                         activeQsTiles = activeQsTiles,
+                        activePanelActions = activePanelActions,
+                        panelActionBarPosition = prefs.panelActionBarPosition,
                         qsColumns = prefs.shadeQsColumns,
                         shadeTransparencyPercent = prefs.shadeTransparencyPercent,
                         mediaState = mediaState,
+                        quickNoteText = quickNoteText,
+                        pinnedApps = pinnedApps,
                         showSliders = prefs.notificationPanelShowSliders,
                         globalOverlayConnected = true,
                         isLockScreenMode = isLocked,
@@ -677,7 +815,11 @@ class GlobalShadeOverlayHost(
                         },
                         onOpenShadeSetup = {
                             detachPanelImmediately()
-                            launchShadeSetupScreen()
+                            launchRoute(AkRoute.ShadeSetup.route)
+                        },
+                        onOpenLauncherSettings = {
+                            detachPanelImmediately()
+                            launchRoute(AkRoute.Settings.route)
                         },
                         onOpenSystemPanel = ::openNativeSystemPanelAfterClosing,
                         onHeaderClockClick = {
@@ -734,6 +876,56 @@ class GlobalShadeOverlayHost(
                         onResetQsTiles = {
                             hostScope.launch {
                                 preferencesManager.setQsTileOrderSerialized("")
+                            }
+                        },
+                        onMovePanelAction = { action, delta ->
+                            hostScope.launch {
+                                val next = PanelActionSpecRegistry.moveAction(activePanelActions, action, delta)
+                                preferencesManager.setPanelActionOrderSerialized(
+                                    PanelActionSpecRegistry.serializeActionIds(next),
+                                )
+                            }
+                        },
+                        onAddPanelAction = { action ->
+                            hostScope.launch {
+                                val next = PanelActionSpecRegistry.addAction(activePanelActions, action)
+                                preferencesManager.setPanelActionOrderSerialized(
+                                    PanelActionSpecRegistry.serializeActionIds(next),
+                                )
+                            }
+                        },
+                        onRemovePanelAction = { action ->
+                            hostScope.launch {
+                                val next = PanelActionSpecRegistry.removeAction(activePanelActions, action)
+                                preferencesManager.setPanelActionOrderSerialized(
+                                    PanelActionSpecRegistry.serializeActionIds(next),
+                                )
+                            }
+                        },
+                        onResetPanelActions = {
+                            hostScope.launch {
+                                preferencesManager.setPanelActionOrderSerialized("")
+                            }
+                        },
+                        onChangePanelActionPosition = { pos ->
+                            hostScope.launch {
+                                preferencesManager.setPanelActionBarPosition(pos)
+                            }
+                        },
+                        onSaveQuickNote = { content ->
+                            hostScope.launch {
+                                homeWidgetDao.saveQuickNote(
+                                    QuickNoteEntity(
+                                        id = 1,
+                                        content = content.take(4000),
+                                        updatedAtEpochMs = System.currentTimeMillis(),
+                                    ),
+                                )
+                            }
+                        },
+                        onLaunchPinnedApp = { pkg ->
+                            if (actionController.launchPackage(pkg)) {
+                                detachPanelImmediately()
                             }
                         },
                         onRequestOrOpenShizuku = {
@@ -1017,15 +1209,15 @@ class GlobalShadeOverlayHost(
     private fun openNativeSystemPanelAfterClosing() {
         detachPanelImmediately()
         mainHandler.postDelayed({
-            if (!AkAccessibilityService.openSystemNotifications()) {
+            if (!actionController.expandSystemNotificationShade()) {
                 systemPanelController.openSystemSettings()
             }
         }, 90L)
     }
 
-    private fun launchShadeSetupScreen() {
+    private fun launchRoute(route: String) {
         val intent = Intent(serviceContext, MainActivity::class.java).apply {
-            putExtra(MainActivity.EXTRA_OPEN_ROUTE, AkRoute.ShadeSetup.route)
+            putExtra(MainActivity.EXTRA_OPEN_ROUTE, route)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         runCatching { serviceContext.startActivity(intent) }

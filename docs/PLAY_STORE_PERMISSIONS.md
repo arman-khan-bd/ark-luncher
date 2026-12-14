@@ -32,6 +32,7 @@ Use this reference when completing Google Play Console's **App Content** declara
 | `PACKAGE_USAGE_STATS` | Daily foreground usage in App Usage Gauge widget. | Falls back to local on-device launch count in Room. |
 | `BIND_NOTIFICATION_LISTENER_SERVICE` | Pull-down `System log` notification panel & active media title in Music Controls widget. | Quick control tiles, sliders, and media key buttons continue working. |
 | `WRITE_SETTINGS` / `ACCESS_NOTIFICATION_POLICY` | System-wide brightness, auto-rotate, and Do Not Disturb toggles inside `System log`. | Window-level brightness and launcher controls continue working. |
+| `READ_PHONE_STATE` | Optional Dual-SIM slot detection, active mobile-data SIM highlight, and per-SIM signal bars in the HUD status bar & shade header. | Falls back gracefully to single-carrier state without SIM slot breakdown. |
 | `BIND_INPUT_METHOD` | Optional system keyboard (`ak luncher Console Keyboard`). Never collects or learns password/incognito input. | Embedded home console keyboard continues working inside `ak luncher`. |
 
 ---

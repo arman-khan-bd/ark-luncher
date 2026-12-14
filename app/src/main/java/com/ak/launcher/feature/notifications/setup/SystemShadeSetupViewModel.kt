@@ -9,7 +9,9 @@ import com.ak.launcher.core.datastore.PreferencesManager
 import com.ak.launcher.core.model.AccentPreset
 import com.ak.launcher.core.system.AkAccessibilityService
 import com.ak.launcher.core.system.DeviceActionController
+import com.ak.launcher.core.system.SimTelemetryRepository
 import com.ak.launcher.feature.notifications.NotificationRepository
+import com.ak.launcher.feature.notifications.PanelActionBarPosition
 import com.ak.launcher.feature.notifications.ShizukuBridge
 import com.ak.launcher.feature.notifications.ShizukuStatus
 import com.ak.launcher.feature.notifications.SystemPanelController
@@ -29,6 +31,7 @@ data class ShadePermissionState(
     val notificationAccessGranted: Boolean = false,
     val writeSettingsGranted: Boolean = false,
     val dndPolicyGranted: Boolean = false,
+    val phoneStateGranted: Boolean = false,
     val shizukuStatus: ShizukuStatus = ShizukuStatus.NOT_INSTALLED,
     val needsRestrictedSettingsStep: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
 )
@@ -46,6 +49,7 @@ class SystemShadeSetupViewModel @Inject constructor(
     private val notificationRepository: NotificationRepository,
     private val systemPanelController: SystemPanelController,
     private val shizukuBridge: ShizukuBridge,
+    private val simTelemetryRepository: SimTelemetryRepository,
 ) : ViewModel() {
 
     private val permissionState = MutableStateFlow(readPermissions())
@@ -79,6 +83,7 @@ class SystemShadeSetupViewModel @Inject constructor(
             notificationAccessGranted = notificationRepository.listenerAccessEnabled.value,
             writeSettingsGranted = sys.canWriteSystemSettings,
             dndPolicyGranted = sys.dndAccessGranted,
+            phoneStateGranted = simTelemetryRepository.hasPhoneStatePermission(),
             shizukuStatus = shizukuBridge.refreshStatus(),
             needsRestrictedSettingsStep = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
         )
@@ -114,6 +119,22 @@ class SystemShadeSetupViewModel @Inject constructor(
 
     fun setShadeCompactInFullscreen(compact: Boolean) {
         viewModelScope.launch { preferencesManager.setShadeCompactInFullscreen(compact) }
+    }
+
+    fun setStatusBarEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setStatusBarEnabled(enabled) }
+    }
+
+    fun setHideSystemStatusBar(hide: Boolean) {
+        viewModelScope.launch { preferencesManager.setHideSystemStatusBar(hide) }
+    }
+
+    fun setStatusBarShowNotifIcons(show: Boolean) {
+        viewModelScope.launch { preferencesManager.setStatusBarShowNotifIcons(show) }
+    }
+
+    fun setPanelActionBarPosition(pos: PanelActionBarPosition) {
+        viewModelScope.launch { preferencesManager.setPanelActionBarPosition(pos) }
     }
 
     fun previewGlobalPanel(): Boolean {

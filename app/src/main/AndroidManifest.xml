@@ -8,8 +8,13 @@
     <!-- Required for an Android Home launcher to enumerate launchable apps -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
-    <!-- Normal permission to observe real network transport state -->
+    <!-- Normal permission to observe real network transport state and Wi-Fi signal strength -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
+
+    <!-- Optional runtime permission for Dual-SIM slot, active data SIM & cellular strength bars -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
     <!-- Used by the Weather widget (Open-Meteo API) only -->
     <uses-permission android:name="android.permission.INTERNET" />

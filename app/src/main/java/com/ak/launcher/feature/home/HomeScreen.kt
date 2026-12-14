@@ -90,6 +90,7 @@ import kotlin.math.roundToInt
 @Composable
 fun HomeScreen(
     themeMode: LauncherThemeMode,
+    openShadeSignal: Int = 0,
     onOpenAppMenu: () -> Unit,
     onOpenWidgets: () -> Unit,
     onOpenContacts: () -> Unit,
@@ -110,6 +111,12 @@ fun HomeScreen(
         while (uiState.focusModeEnabled) {
             nowMs = System.currentTimeMillis()
             delay(1_000L)
+        }
+    }
+
+    LaunchedEffect(openShadeSignal) {
+        if (openShadeSignal > 0) {
+            viewModel.openSystemLogPanel()
         }
     }
 
@@ -651,14 +658,19 @@ fun HomeScreen(
                     torchEnabled = uiState.torchEnabled,
                     controlsSnapshot = uiState.systemControls,
                     activeQsTiles = uiState.activeQsTiles,
+                    activePanelActions = uiState.activePanelActions,
+                    panelActionBarPosition = uiState.panelActionBarPosition,
                     qsColumns = uiState.shadeQsColumns,
                     shadeTransparencyPercent = uiState.shadeTransparencyPercent,
                     mediaState = uiState.panelMediaState,
+                    quickNoteText = uiState.shadeQuickNoteText,
+                    pinnedApps = uiState.pinnedApps,
                     showSliders = uiState.notificationPanelShowSliders,
                     globalOverlayConnected = uiState.globalShadeConnected,
                     onClose = viewModel::closeSystemLogPanel,
                     onHapticPulse = viewModel::pulseShadeHaptic,
                     onOpenShadeSetup = viewModel::openShadeSetup,
+                    onOpenLauncherSettings = viewModel::openLauncherSettingsFromShade,
                     onOpenSystemPanel = viewModel::openPanelSystemNotificationShade,
                     onHeaderClockClick = viewModel::openHeaderClock,
                     onHeaderDateClick = viewModel::openHeaderDate,
@@ -669,6 +681,13 @@ fun HomeScreen(
                     onAddQsTile = viewModel::addQsTile,
                     onRemoveQsTile = viewModel::removeQsTile,
                     onResetQsTiles = viewModel::resetQsTiles,
+                    onMovePanelAction = viewModel::movePanelAction,
+                    onAddPanelAction = viewModel::addPanelAction,
+                    onRemovePanelAction = viewModel::removePanelAction,
+                    onResetPanelActions = viewModel::resetPanelActions,
+                    onChangePanelActionPosition = viewModel::changePanelActionPosition,
+                    onSaveQuickNote = viewModel::saveQuickNoteFromShade,
+                    onLaunchPinnedApp = viewModel::launchPinnedAppFromShade,
                     onRequestOrOpenShizuku = viewModel::requestOrOpenShizuku,
                     onToggleAutoBrightness = viewModel::togglePanelAutoBrightness,
                     onOpenSystemSettings = viewModel::openPanelSystemSettings,

@@ -19,6 +19,7 @@ import com.ak.launcher.core.model.GestureAction
 import com.ak.launcher.core.model.LauncherThemeMode
 import com.ak.launcher.core.model.SecondLanguage
 import com.ak.launcher.core.model.WallpaperStyle
+import com.ak.launcher.feature.notifications.PanelActionBarPosition
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -70,6 +71,11 @@ class PreferencesManager @Inject constructor(
         val SHADE_VIBRATION = booleanPreferencesKey("shade_vibration_enabled")
         val SHADE_ALLOW_LOCKSCREEN = booleanPreferencesKey("shade_allow_lockscreen")
         val SHADE_COMPACT_FULLSCREEN = booleanPreferencesKey("shade_compact_fullscreen")
+        val STATUS_BAR_ENABLED = booleanPreferencesKey("status_bar_enabled")
+        val HIDE_SYSTEM_STATUS_BAR = booleanPreferencesKey("hide_system_status_bar")
+        val STATUS_BAR_NOTIF_ICONS = booleanPreferencesKey("status_bar_notif_icons")
+        val PANEL_ACTION_BAR_POS = stringPreferencesKey("panel_action_bar_pos")
+        val PANEL_ACTION_ORDER = stringPreferencesKey("panel_action_order")
         val QS_TILE_ORDER = stringPreferencesKey("qs_tile_order")
         val WEATHER_LAT = doublePreferencesKey("weather_lat")
         val WEATHER_LON = doublePreferencesKey("weather_lon")
@@ -125,6 +131,11 @@ class PreferencesManager @Inject constructor(
                 shadeVibrationEnabled = prefs[Keys.SHADE_VIBRATION] ?: true,
                 shadeAllowOnLockScreen = prefs[Keys.SHADE_ALLOW_LOCKSCREEN] ?: true,
                 shadeCompactInFullscreen = prefs[Keys.SHADE_COMPACT_FULLSCREEN] ?: true,
+                statusBarEnabled = prefs[Keys.STATUS_BAR_ENABLED] ?: true,
+                hideSystemStatusBar = prefs[Keys.HIDE_SYSTEM_STATUS_BAR] ?: true,
+                statusBarShowNotifIcons = prefs[Keys.STATUS_BAR_NOTIF_ICONS] ?: true,
+                panelActionBarPosition = enumOrDefault(prefs[Keys.PANEL_ACTION_BAR_POS], PanelActionBarPosition.TOP),
+                panelActionOrderSerialized = prefs[Keys.PANEL_ACTION_ORDER].orEmpty(),
                 qsTileOrderSerialized = prefs[Keys.QS_TILE_ORDER].orEmpty(),
                 weatherLat = prefs[Keys.WEATHER_LAT],
                 weatherLon = prefs[Keys.WEATHER_LON],
@@ -165,6 +176,11 @@ class PreferencesManager @Inject constructor(
     suspend fun setShadeVibrationEnabled(enabled: Boolean) = update(Keys.SHADE_VIBRATION, enabled)
     suspend fun setShadeAllowOnLockScreen(allow: Boolean) = update(Keys.SHADE_ALLOW_LOCKSCREEN, allow)
     suspend fun setShadeCompactInFullscreen(compact: Boolean) = update(Keys.SHADE_COMPACT_FULLSCREEN, compact)
+    suspend fun setStatusBarEnabled(enabled: Boolean) = update(Keys.STATUS_BAR_ENABLED, enabled)
+    suspend fun setHideSystemStatusBar(hide: Boolean) = update(Keys.HIDE_SYSTEM_STATUS_BAR, hide)
+    suspend fun setStatusBarShowNotifIcons(show: Boolean) = update(Keys.STATUS_BAR_NOTIF_ICONS, show)
+    suspend fun setPanelActionBarPosition(pos: PanelActionBarPosition) = update(Keys.PANEL_ACTION_BAR_POS, pos.name)
+    suspend fun setPanelActionOrderSerialized(serialized: String) = update(Keys.PANEL_ACTION_ORDER, serialized)
     suspend fun setQsTileOrderSerialized(serialized: String) = update(Keys.QS_TILE_ORDER, serialized)
 
     suspend fun setShadeAccentPreset(preset: AccentPreset?) {
@@ -255,6 +271,11 @@ class PreferencesManager @Inject constructor(
             it[Keys.SHADE_VIBRATION] = prefs.shadeVibrationEnabled
             it[Keys.SHADE_ALLOW_LOCKSCREEN] = prefs.shadeAllowOnLockScreen
             it[Keys.SHADE_COMPACT_FULLSCREEN] = prefs.shadeCompactInFullscreen
+            it[Keys.STATUS_BAR_ENABLED] = prefs.statusBarEnabled
+            it[Keys.HIDE_SYSTEM_STATUS_BAR] = prefs.hideSystemStatusBar
+            it[Keys.STATUS_BAR_NOTIF_ICONS] = prefs.statusBarShowNotifIcons
+            it[Keys.PANEL_ACTION_BAR_POS] = prefs.panelActionBarPosition.name
+            it[Keys.PANEL_ACTION_ORDER] = prefs.panelActionOrderSerialized
             it[Keys.QS_TILE_ORDER] = prefs.qsTileOrderSerialized
             if (prefs.weatherLat != null && prefs.weatherLon != null) {
                 it[Keys.WEATHER_LAT] = prefs.weatherLat

@@ -1,6 +1,7 @@
 package com.ak.launcher.core.system
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
@@ -134,6 +135,18 @@ class DeviceActionController @Inject constructor(
     }
 
     fun openPowerMenu(): Boolean = AkAccessibilityService.openPowerMenu()
+
+    @SuppressLint("WrongConstant", "PrivateApi")
+    fun expandSystemNotificationShade(): Boolean {
+        if (AkAccessibilityService.openSystemNotifications()) return true
+        return runCatching {
+            val service = context.getSystemService("statusbar") ?: return false
+            val statusbarManager = Class.forName("android.app.StatusBarManager")
+            val expand = statusbarManager.getMethod("expandNotificationsPanel")
+            expand.invoke(service)
+            true
+        }.getOrDefault(false)
+    }
 
     fun isLockScreenSupported(): Boolean = AkAccessibilityService.isLockScreenSupported()
 

@@ -53,6 +53,7 @@ object GlobalShadeDragMath {
         isLandscape: Boolean,
         isFullscreenImmersive: Boolean,
         compactInFullscreen: Boolean = true,
+        fullWidthCustomStatusBar: Boolean = false,
     ): ShadeTriggerGeometry {
         val safeW = screenWidthPx.coerceAtLeast(1)
         val safeDensity = density.coerceAtLeast(1f)
@@ -70,6 +71,13 @@ object GlobalShadeDragMath {
         }
 
         val statusBound = if (statusBarHeightPx > 0) statusBarHeightPx else (24f * safeDensity).roundToInt()
+        if (fullWidthCustomStatusBar) {
+            return ShadeTriggerGeometry(
+                widthPx = safeW,
+                heightPx = maxOf(requestedHeightPx, statusBound),
+                touchSlopMultiplier = if (isLandscape) 1.15f else 1.0f,
+            )
+        }
         if (isLandscape) {
             // Leave outer top-left/right corners free in landscape so video players & app bars work
             val landscapeWidth = (safeW * 0.72f).roundToInt().coerceAtLeast(minOf(safeW, (180f * safeDensity).roundToInt()))
