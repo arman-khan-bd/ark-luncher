@@ -12,7 +12,9 @@ import android.net.NetworkRequest
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.os.StatFs
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -59,6 +61,17 @@ class DeviceTelemetryRepository @Inject constructor(
         context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val powerManager =
+        context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+
+    @Volatile
+    private var lastStorageReadMs = 0L
+    @Volatile
+    private var cachedStorage = StorageSnapshot(0, 0f, 0)
+    @Volatile
+    private var lastMemoryReadMs = 0L
+    @Volatile
+    private var cachedMemory = MemorySnapshot(0, listOf(0f, 0f, 0f, 0f))
 
     private val batteryFlow: Flow<Pair<Int, Boolean>> = callbackFlow {
         fun readBattery(intent: Intent?): Pair<Int, Boolean> {
@@ -166,7 +179,8 @@ class DeviceTelemetryRepository @Inject constructor(
                     second = cal.get(Calendar.SECOND),
                 ),
             )
-            delay(1_000L)
+            val screenOn = runCatching { powerManager?.isInteractive != false }.getOrDefault(true)
+            delay(if (screenOn) 1_000L else 10_000L)
         }
     }
 
@@ -241,6 +255,10 @@ class DeviceTelemetryRepository @Inject constructor(
     )
 
     private fun readStorageStats(): StorageSnapshot {
+        val now = SystemClock.elapsedRealtime()
+        if (lastStorageReadMs > 0L && now - lastStorageReadMs < STORAGE_TTL_MS) {
+            return cachedStorage
+        }
         return runCatching {
             val stat = StatFs(Environment.getDataDirectory().path)
             val total = stat.totalBytes.coerceAtLeast(1L)
@@ -251,8 +269,11 @@ class DeviceTelemetryRepository @Inject constructor(
                 usedPercent = (usedFraction * 100f).roundToInt(),
                 usedFraction = usedFraction,
                 freeGb = freeGb,
-            )
-        }.getOrDefault(StorageSnapshot(0, 0f, 0))
+            ).also {
+                cachedStorage = it
+                lastStorageReadMs = now
+            }
+        }.getOrDefault(cachedStorage)
     }
 
     private data class MemorySnapshot(
@@ -261,6 +282,10 @@ class DeviceTelemetryRepository @Inject constructor(
     )
 
     private fun readMemoryStats(): MemorySnapshot {
+        val now = SystemClock.elapsedRealtime()
+        if (lastMemoryReadMs > 0L && now - lastMemoryReadMs < MEMORY_TTL_MS) {
+            return cachedMemory
+        }
         return runCatching {
             val memInfo = ActivityManager.MemoryInfo()
             activityManager?.getMemoryInfo(memInfo)
@@ -274,11 +299,25 @@ class DeviceTelemetryRepository @Inject constructor(
             val maxHeap = runtime.maxMemory().coerceAtLeast(1L)
             val usedHeap = (runtime.totalMemory() - runtime.freeMemory()).coerceIn(0L, maxHeap)
             val heapFrac = (usedHeap.toFloat() / maxHeap.toFloat()).coerceIn(0f, 1f)
-
             MemorySnapshot(
                 usedPercent = (usedFrac * 100f).roundToInt(),
-                bars = listOf(usedFrac, freeFrac, heapFrac, thresholdFrac),
-            )
-        }.getOrDefault(MemorySnapshot(0, listOf(0f, 0f, 0f, 0f)))
+                bars = listOf(usedFrac, freeFrac, thresholdFrac, heapFrac),
+            ).also {
+                cachedMemory = it
+                lastMemoryReadMs = now
+            }
+        }.getOrDefault(cachedMemory)
+    }
+
+    private companion object {
+        const val STORAGE_TTL_MS = 30_000L
+        const val MEMORY_TTL_MS = 5_000L
+        val MONTH_SHORT_NAMES = listOf(
+            "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+            "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+        )
+        val DAY_OF_WEEK_NAMES = listOf(
+            "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT",
+        )
     }
 }

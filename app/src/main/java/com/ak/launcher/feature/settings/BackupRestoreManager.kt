@@ -257,6 +257,8 @@ class BackupRestoreManager @Inject constructor(
         put("shadeAccentPreset", p.shadeAccentPreset?.name ?: "")
         put("shadeQsColumns", p.shadeQsColumns)
         put("shadeVibrationEnabled", p.shadeVibrationEnabled)
+        put("shadeAllowOnLockScreen", p.shadeAllowOnLockScreen)
+        put("shadeCompactInFullscreen", p.shadeCompactInFullscreen)
         put("qsTileOrderSerialized", p.qsTileOrderSerialized)
     }
 
@@ -291,6 +293,8 @@ class BackupRestoreManager @Inject constructor(
         },
         shadeQsColumns = o.optInt("shadeQsColumns", 4).coerceIn(3, 5),
         shadeVibrationEnabled = o.optBoolean("shadeVibrationEnabled", true),
+        shadeAllowOnLockScreen = o.optBoolean("shadeAllowOnLockScreen", true),
+        shadeCompactInFullscreen = o.optBoolean("shadeCompactInFullscreen", true),
         qsTileOrderSerialized = o.optString("qsTileOrderSerialized", ""),
     )
 

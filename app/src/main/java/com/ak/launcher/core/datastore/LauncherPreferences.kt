@@ -47,6 +47,8 @@ data class LauncherPreferences(
     val shadeAccentPreset: AccentPreset? = null,
     val shadeQsColumns: Int = 4,
     val shadeVibrationEnabled: Boolean = true,
+    val shadeAllowOnLockScreen: Boolean = true,
+    val shadeCompactInFullscreen: Boolean = true,
     val qsTileOrderSerialized: String = "",
     val weatherLat: Double? = null,
     val weatherLon: Double? = null,

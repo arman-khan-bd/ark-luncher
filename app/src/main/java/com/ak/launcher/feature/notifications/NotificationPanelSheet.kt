@@ -1,6 +1,7 @@
 package com.ak.launcher.feature.notifications
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -111,6 +112,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -167,6 +169,7 @@ fun NotificationPanelSheet(
     mediaState: MediaControlState,
     showSliders: Boolean = true,
     globalOverlayConnected: Boolean = false,
+    isLockScreenMode: Boolean = false,
     onClose: () -> Unit,
     onDragShadeVertical: ((Float) -> Unit)? = null,
     onReleaseShadeVertical: (() -> Unit)? = null,
@@ -221,6 +224,8 @@ fun NotificationPanelSheet(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val config = LocalConfiguration.current
+    val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     val styles = LocalAkTextStyles.current
     val tokens = LocalAkHudTokens.current
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.US) }
@@ -239,19 +244,128 @@ fun NotificationPanelSheet(
         Modifier.systemBarsPadding()
     }
 
+    @Composable
+    fun RenderHeaderAndQuickActions() {
+        Column(verticalArrangement = Arrangement.spacedBy(if (isLandscape) 5.dp else 8.dp)) {
+            ShadeHudHeaderDeck(
+                telemetry = telemetry,
+                controls = controlsSnapshot,
+                showSeconds = tokens.showSecondsInClock,
+                accentColor = tokens.accentColor,
+                glowEnabled = tokens.glowEnabled,
+                onClockClick = {
+                    onHapticPulse(false)
+                    onHeaderClockClick()
+                },
+                onDateClick = {
+                    onHapticPulse(false)
+                    onHeaderDateClick()
+                },
+                onBatteryClick = {
+                    onHapticPulse(false)
+                    onHeaderBatteryClick()
+                },
+                onNetworkClick = {
+                    onHapticPulse(false)
+                    onQsTileTap(QsTileId.WIFI)
+                },
+                onNetworkLongPress = {
+                    onHapticPulse(true)
+                    onQsTileLongPress(QsTileId.WIFI)
+                },
+                onSettingsClick = {
+                    onHapticPulse(false)
+                    onOpenSystemSettings()
+                },
+                onSettingsLongPress = {
+                    onHapticPulse(true)
+                    onOpenShadeSetup()
+                },
+                onPowerClick = {
+                    onHapticPulse(true)
+                    onQsTileTap(QsTileId.POWER)
+                },
+                onPowerLongPress = {
+                    onHapticPulse(true)
+                    onOpenShadeSetup()
+                },
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SmallHudBadge(
+                    label = if (qsExpanded) "COMPACT" else "ALL QS",
+                    active = qsExpanded,
+                    icon = if (qsExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    onClick = {
+                        onHapticPulse(false)
+                        qsExpanded = !qsExpanded
+                        if (!qsExpanded) qsEditMode = false
+                    },
+                )
+                SmallHudBadge(
+                    label = if (qsEditMode) "DONE QS" else "EDIT QS",
+                    active = qsEditMode,
+                    icon = Icons.Outlined.Edit,
+                    onClick = {
+                        onHapticPulse(false)
+                        qsEditMode = !qsEditMode
+                        if (qsEditMode) qsExpanded = true
+                    },
+                )
+                SmallHudBadge(
+                    label = "SYS PANEL",
+                    active = false,
+                    icon = Icons.Outlined.Notifications,
+                    onClick = {
+                        onHapticPulse(false)
+                        onOpenSystemPanel()
+                    },
+                )
+                SmallHudBadge(
+                    label = "OS QS",
+                    active = false,
+                    icon = Icons.Outlined.Tune,
+                    onClick = {
+                        onHapticPulse(false)
+                        onOpenSystemQsShade()
+                    },
+                )
+                SmallHudBadge(
+                    label = if (globalOverlayConnected) "OVERLAY ON" else "EVERY APP",
+                    active = globalOverlayConnected,
+                    icon = Icons.Outlined.Tune,
+                    onClick = {
+                        onHapticPulse(false)
+                        onOpenShadeSetup()
+                    },
+                )
+            }
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(AkColors.Background.copy(alpha = panelBgAlpha))
             .then(insetModifier)
             .imePadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 12.dp, vertical = if (isLandscape) 6.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 5.dp else 8.dp),
     ) {
         // Title bar: "System log"
         AkWindowTitleBar(
             title = "System log",
-            statusTag = if (listenerAccessEnabled) "${summary.totalCount} ACTIVE" else "ACCESS OFF",
+            statusTag = when {
+                isLockScreenMode -> "${summary.totalCount} SEALED"
+                listenerAccessEnabled -> "${summary.totalCount} ACTIVE"
+                else -> "ACCESS OFF"
+            },
             active = true,
             trailingActionIcon = Icons.Outlined.Close,
             onTrailingAction = {
@@ -260,106 +374,8 @@ fun NotificationPanelSheet(
             },
         )
 
-        // HUD Telemetry & Control Deck: Clock, Date, Battery, Network, Settings, Power
-        ShadeHudHeaderDeck(
-            telemetry = telemetry,
-            controls = controlsSnapshot,
-            showSeconds = tokens.showSecondsInClock,
-            accentColor = tokens.accentColor,
-            glowEnabled = tokens.glowEnabled,
-            onClockClick = {
-                onHapticPulse(false)
-                onHeaderClockClick()
-            },
-            onDateClick = {
-                onHapticPulse(false)
-                onHeaderDateClick()
-            },
-            onBatteryClick = {
-                onHapticPulse(false)
-                onHeaderBatteryClick()
-            },
-            onNetworkClick = {
-                onHapticPulse(false)
-                onQsTileTap(QsTileId.WIFI)
-            },
-            onNetworkLongPress = {
-                onHapticPulse(true)
-                onQsTileLongPress(QsTileId.WIFI)
-            },
-            onSettingsClick = {
-                onHapticPulse(false)
-                onOpenSystemSettings()
-            },
-            onSettingsLongPress = {
-                onHapticPulse(true)
-                onOpenShadeSetup()
-            },
-            onPowerClick = {
-                onHapticPulse(true)
-                onQsTileTap(QsTileId.POWER)
-            },
-            onPowerLongPress = {
-                onHapticPulse(true)
-                onOpenShadeSetup()
-            },
-        )
-
-        // Quick action strip: QS expand/edit, OS System Panel, OS QS, Shade Setup
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SmallHudBadge(
-                label = if (qsExpanded) "COMPACT" else "ALL QS",
-                active = qsExpanded,
-                icon = if (qsExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                onClick = {
-                    onHapticPulse(false)
-                    qsExpanded = !qsExpanded
-                    if (!qsExpanded) qsEditMode = false
-                },
-            )
-            SmallHudBadge(
-                label = if (qsEditMode) "DONE QS" else "EDIT QS",
-                active = qsEditMode,
-                icon = Icons.Outlined.Edit,
-                onClick = {
-                    onHapticPulse(false)
-                    qsEditMode = !qsEditMode
-                    if (qsEditMode) qsExpanded = true
-                },
-            )
-            SmallHudBadge(
-                label = "SYS PANEL",
-                active = false,
-                icon = Icons.Outlined.Notifications,
-                onClick = {
-                    onHapticPulse(false)
-                    onOpenSystemPanel()
-                },
-            )
-            SmallHudBadge(
-                label = "OS QS",
-                active = false,
-                icon = Icons.Outlined.Tune,
-                onClick = {
-                    onHapticPulse(false)
-                    onOpenSystemQsShade()
-                },
-            )
-            SmallHudBadge(
-                label = if (globalOverlayConnected) "OVERLAY ON" else "EVERY APP",
-                active = globalOverlayConnected,
-                icon = Icons.Outlined.Tune,
-                onClick = {
-                    onHapticPulse(false)
-                    onOpenShadeSetup()
-                },
-            )
+        if (!isLandscape) {
+            RenderHeaderAndQuickActions()
         }
 
         // Scrollable Unified Quick Settings + System Sliders + Media + Notification Feed
@@ -367,8 +383,13 @@ fun NotificationPanelSheet(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 8.dp),
         ) {
+            if (isLandscape) {
+                item(key = "landscape_header") {
+                    RenderHeaderAndQuickActions()
+                }
+            }
             item(key = "qs_tiles") {
                 QuickSettingsTileSection(
                     expanded = qsExpanded,
@@ -672,7 +693,32 @@ fun NotificationPanelSheet(
                 }
             }
 
-            if (filterTab == NotificationFilterTab.HISTORY) {
+            if (isLockScreenMode) {
+                item(key = "lockscreen_privacy_banner") {
+                    AkFramedPanel(
+                        modifier = Modifier.fillMaxWidth(),
+                        isLockedOrRisky = true,
+                        contentPadding = 10.dp,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = "Lock screen privacy",
+                                tint = AkColors.Red,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "LOCK SCREEN // ${summary.totalCount} NOTIFICATIONS HIDDEN. UNLOCK DEVICE TO READ OR REPLY.",
+                                style = styles.consoleCaption,
+                                color = AkColors.Text,
+                            )
+                        }
+                    }
+                }
+            } else if (filterTab == NotificationFilterTab.HISTORY) {
                 if (historyEntries.isEmpty()) {
                     item(key = "empty_history") {
                         AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
@@ -861,7 +907,7 @@ fun NotificationPanelSheet(
                     )
                 }
                 .clickable(onClick = onClose)
-                .padding(vertical = 8.dp),
+                .padding(vertical = if (isLandscape) 5.dp else 8.dp),
             contentAlignment = Alignment.Center,
         ) {
             Box(

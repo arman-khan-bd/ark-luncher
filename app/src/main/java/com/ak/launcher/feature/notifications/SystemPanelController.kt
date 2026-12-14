@@ -129,8 +129,7 @@ class SystemPanelController @Inject constructor(
             }.getOrDefault(false)
         }
 
-        val hasNfcFeature = context.packageManager.hasSystemFeature(PackageManager.FEATURE_NFC)
-        val nfcAdapter = if (hasNfcFeature) runCatching { NfcAdapter.getDefaultAdapter(context) }.getOrNull() else null
+        val nfcAdapter = if (hasNfcHardware) runCatching { NfcAdapter.getDefaultAdapter(context) }.getOrNull() else null
         val nfcOn = runCatching { nfcAdapter?.isEnabled == true }.getOrDefault(false)
 
         val darkModeOn = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -180,10 +179,26 @@ class SystemPanelController @Inject constructor(
         }.getOrDefault(false)
     }
 
+    private val hasNfcHardware: Boolean by lazy {
+        runCatching { context.packageManager.hasSystemFeature(PackageManager.FEATURE_NFC) }.getOrDefault(false)
+    }
+
     val snapshotChangesFlow: Flow<SystemControlsSnapshot> = callbackFlow {
+        var latest = readSnapshot()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
-                trySend(readSnapshot())
+                val action = intent?.action
+                latest = if (action == "android.media.VOLUME_CHANGED_ACTION") {
+                    latest.copy(
+                        volumeFraction = streamFraction(AudioManager.STREAM_MUSIC),
+                        ringVolumeFraction = streamFraction(AudioManager.STREAM_RING),
+                        notificationVolumeFraction = streamFraction(AudioManager.STREAM_NOTIFICATION),
+                        alarmVolumeFraction = streamFraction(AudioManager.STREAM_ALARM),
+                    )
+                } else {
+                    readSnapshot()
+                }
+                trySend(latest)
             }
         }
         val filter = IntentFilter().apply {
@@ -201,8 +216,10 @@ class SystemPanelController @Inject constructor(
             addAction(ACTION_WIFI_AP_STATE_CHANGED)
             addAction(Intent.ACTION_CONFIGURATION_CHANGED)
         }
-        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
-        trySend(readSnapshot())
+        runCatching {
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        }
+        trySend(latest)
         awaitClose {
             runCatching { context.unregisterReceiver(receiver) }
         }

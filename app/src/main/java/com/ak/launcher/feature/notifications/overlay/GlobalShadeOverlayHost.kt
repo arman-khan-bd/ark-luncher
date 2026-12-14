@@ -3,8 +3,12 @@ package com.ak.launcher.feature.notifications.overlay
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
@@ -16,6 +20,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
@@ -28,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ak.launcher.MainActivity
 import com.ak.launcher.core.database.entity.AppNotificationRuleEntity
@@ -92,6 +98,7 @@ class GlobalShadeOverlayHost(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val windowManager = serviceContext.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    private val keyguardManager = serviceContext.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
 
     private val entryPoint = EntryPointAccessors.fromApplication(
         serviceContext.applicationContext,
@@ -110,6 +117,7 @@ class GlobalShadeOverlayHost(
     private val currentControls = MutableStateFlow(SystemControlsSnapshot())
     private val currentMedia = MutableStateFlow(MediaControlState())
     private val currentFilterTab = MutableStateFlow(NotificationFilterTab.ALL)
+    private val currentLockScreenActive = MutableStateFlow(false)
 
     private var triggerView: FrameLayout? = null
     private var panelRoot: ShadeRootFrameLayout? = null
@@ -119,24 +127,35 @@ class GlobalShadeOverlayHost(
     private var overlayLifecycleOwner: OverlayLifecycleOwner? = null
     private var panelCollectorsJob: Job? = null
     private var activeAnimator: Animator? = null
+    private var animationToken = 0L
     private var panelHeightPx: Float = 1f
     private var isDismissing = false
+    private var isDestroyed = false
+    private var isStarted = false
+    private var isFullscreenImmersive = false
+    private var triggerSlopMultiplier = 1.0f
+    private var attachRetryCount = 0
+    private var attachRetryRunnable: Runnable? = null
+    private var systemEventReceiver: BroadcastReceiver? = null
 
     fun start() {
-        if (!isSupportedOnDevice()) return
+        if (!isSupportedOnDevice() || isStarted) return
+        isStarted = true
+        registerSystemEventReceiver()
         hostScope.launch {
             preferencesManager.preferencesFlow.collectLatest { prefs ->
-                val prevHeight = currentPrefs.value.shadeTriggerHeightDp
-                val prevEnabled = currentPrefs.value.globalShadeOverlayEnabled
-                val prevPanelEnabled = currentPrefs.value.notificationPanelEnabled
+                val prev = currentPrefs.value
                 currentPrefs.value = prefs
 
                 val shouldAttachTrigger = prefs.globalShadeOverlayEnabled && prefs.notificationPanelEnabled
                 when {
-                    shouldAttachTrigger && triggerView == null -> attachTriggerStrip(prefs.shadeTriggerHeightDp)
+                    shouldAttachTrigger && triggerView == null -> attachTriggerStrip(prefs)
                     !shouldAttachTrigger && triggerView != null -> removeTriggerStrip()
-                    shouldAttachTrigger && (prevHeight != prefs.shadeTriggerHeightDp ||
-                        !prevEnabled || !prevPanelEnabled) -> updateTriggerHeight(prefs.shadeTriggerHeightDp)
+                    shouldAttachTrigger && (
+                        prev.shadeTriggerHeightDp != prefs.shadeTriggerHeightDp ||
+                            prev.shadeCompactInFullscreen != prefs.shadeCompactInFullscreen ||
+                            !prev.globalShadeOverlayEnabled || !prev.notificationPanelEnabled
+                        ) -> updateTriggerGeometry()
                 }
             }
         }
@@ -146,10 +165,31 @@ class GlobalShadeOverlayHost(
 
     fun isOverlayShowing(): Boolean = panelRoot != null
 
-    fun openProgrammatically(): Boolean {
-        if (!isSupportedOnDevice()) return false
+    fun ensureTriggerAttached() {
+        if (!isSupportedOnDevice() || isDestroyed) return
         mainHandler.post {
-            if (panelRoot != null) return@post
+            if (isDestroyed) return@post
+            val prefs = currentPrefs.value
+            if (prefs.globalShadeOverlayEnabled && prefs.notificationPanelEnabled && triggerView == null) {
+                attachTriggerStrip(prefs)
+            }
+        }
+    }
+
+    fun onConfigurationChanged(newConfig: Configuration) {
+        if (!isSupportedOnDevice() || isDestroyed) return
+        mainHandler.post {
+            if (isDestroyed) return@post
+            val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+            updateTriggerGeometry(explicitLandscape = isLandscape)
+            resizeOpenPanelForOrientation(isLandscape)
+        }
+    }
+
+    fun openProgrammatically(): Boolean {
+        if (!isSupportedOnDevice() || isDestroyed) return false
+        mainHandler.post {
+            if (isDestroyed || panelRoot != null) return@post
             showPanelWindow(initialTranslationFraction = -1f)
             animateSheetTo(targetTranslationY = 0f, dismissOnEnd = false, interactiveWhenOpen = true)
         }
@@ -157,21 +197,100 @@ class GlobalShadeOverlayHost(
     }
 
     fun destroy() {
+        isDestroyed = true
+        attachRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        attachRetryRunnable = null
         mainHandler.removeCallbacksAndMessages(null)
         activeAnimator?.cancel()
+        unregisterSystemEventReceiver()
         detachPanelImmediately()
         removeTriggerStrip()
         hostScope.cancel()
     }
 
-    private fun attachTriggerStrip(triggerHeightDp: Int) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return
+    private fun isDeviceLocked(): Boolean {
+        return runCatching {
+            val km = keyguardManager ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                km.isDeviceLocked || km.isKeyguardLocked
+            } else {
+                km.isKeyguardLocked
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun isLandscapeNow(): Boolean {
+        return serviceContext.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    }
+
+    private fun registerSystemEventReceiver() {
+        if (systemEventReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        mainHandler.post { detachPanelImmediately() }
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        mainHandler.post {
+                            currentLockScreenActive.value = false
+                            ensureTriggerAttached()
+                            if (panelRoot != null) {
+                                currentControls.value = systemPanelController.readSnapshot()
+                                notificationRepository.refreshAccessStatus()
+                            }
+                        }
+                    }
+                    Intent.ACTION_CONFIGURATION_CHANGED -> {
+                        onConfigurationChanged(serviceContext.resources.configuration)
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_CONFIGURATION_CHANGED)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(serviceContext, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+            systemEventReceiver = receiver
+        }
+    }
+
+    private fun unregisterSystemEventReceiver() {
+        val r = systemEventReceiver ?: return
+        systemEventReceiver = null
+        runCatching { serviceContext.unregisterReceiver(r) }
+    }
+
+    private fun computeCurrentTriggerGeometry(
+        prefs: LauncherPreferences,
+        isLandscape: Boolean = isLandscapeNow(),
+    ): ShadeTriggerGeometry {
+        val density = serviceContext.resources.displayMetrics.density
+        val requestedPx = (prefs.shadeTriggerHeightDp * density).roundToInt()
+        val (screenW, _) = resolveScreenSizePx()
+        return GlobalShadeDragMath.computeTriggerGeometry(
+            screenWidthPx = screenW,
+            requestedHeightPx = requestedPx,
+            statusBarHeightPx = readStatusBarHeightPx(),
+            density = density,
+            isLandscape = isLandscape,
+            isFullscreenImmersive = isFullscreenImmersive,
+            compactInFullscreen = prefs.shadeCompactInFullscreen,
+        )
+    }
+
+    private fun attachTriggerStrip(prefs: LauncherPreferences) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1 || isDestroyed) return
         val wm = windowManager ?: return
         if (triggerView != null) return
 
-        val heightPx = resolveTriggerHeightPx(triggerHeightDp)
-        val params = Api22OverlayParams.createTriggerParams(heightPx)
-        val touchSlop = ViewConfiguration.get(serviceContext).scaledTouchSlop.toFloat()
+        val geom = computeCurrentTriggerGeometry(prefs)
+        triggerSlopMultiplier = geom.touchSlopMultiplier
+        val params = Api22OverlayParams.createTriggerParams(geom.widthPx, geom.heightPx)
+        val baseSlop = ViewConfiguration.get(serviceContext).scaledTouchSlop.toFloat()
 
         val trigger = object : FrameLayout(serviceContext) {
             private var downX = 0f
@@ -180,8 +299,12 @@ class GlobalShadeOverlayHost(
             private var velocityTracker: VelocityTracker? = null
 
             override fun onTouchEvent(event: MotionEvent): Boolean {
+                val latestPrefs = currentPrefs.value
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        if (!latestPrefs.shadeAllowOnLockScreen && isDeviceLocked()) {
+                            return false
+                        }
                         downX = event.rawX
                         downY = event.rawY
                         dragging = false
@@ -194,9 +317,10 @@ class GlobalShadeOverlayHost(
                         velocityTracker?.addMovement(event)
                         val dy = event.rawY - downY
                         val dx = event.rawX - downX
-                        if (!dragging && GlobalShadeDragMath.shouldBeginPullDown(dx, dy, touchSlop)) {
+                        val effectiveSlop = baseSlop * triggerSlopMultiplier
+                        if (!dragging && GlobalShadeDragMath.shouldBeginPullDown(dx, dy, effectiveSlop)) {
                             dragging = true
-                            akHaptics.tap(currentPrefs.value.shadeVibrationEnabled)
+                            akHaptics.tap(latestPrefs.shadeVibrationEnabled)
                             showPanelWindow(initialTranslationFraction = -1f)
                             applyPanelTranslation(
                                 GlobalShadeDragMath.computePullDownTranslationY(event.rawY, panelHeightPx),
@@ -210,6 +334,7 @@ class GlobalShadeOverlayHost(
                     }
 
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        val isCancel = event.actionMasked == MotionEvent.ACTION_CANCEL
                         velocityTracker?.addMovement(event)
                         velocityTracker?.computeCurrentVelocity(1000)
                         val velY = velocityTracker?.yVelocity ?: 0f
@@ -222,15 +347,17 @@ class GlobalShadeOverlayHost(
                                 dragDistanceY = dy,
                                 panelHeightPx = panelHeightPx,
                                 velocityYPxPerSec = velY,
+                                isCancelAction = isCancel,
                             )
                             if (snapOpen) {
-                                akHaptics.tap(currentPrefs.value.shadeVibrationEnabled)
+                                akHaptics.tap(latestPrefs.shadeVibrationEnabled)
                                 animateSheetTo(
                                     targetTranslationY = 0f,
                                     dismissOnEnd = false,
                                     interactiveWhenOpen = true,
                                 )
                             } else {
+                                isDismissing = true
                                 animateSheetTo(
                                     targetTranslationY = -panelHeightPx,
                                     dismissOnEnd = true,
@@ -247,54 +374,139 @@ class GlobalShadeOverlayHost(
         }
 
         trigger.contentDescription = "ak luncher status bar pull-down trigger"
-        runCatching {
+        trigger.setOnApplyWindowInsetsListener { v, insets ->
+            val hidden = isStatusBarHidden(insets)
+            if (hidden != isFullscreenImmersive) {
+                isFullscreenImmersive = hidden
+                mainHandler.post { updateTriggerGeometry() }
+            }
+            v.onApplyWindowInsets(insets)
+        }
+        trigger.addOnAttachStateChangeListener(
+            object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    runCatching { v.requestApplyInsets() }
+                }
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    if (triggerView === v) {
+                        triggerView = null
+                    }
+                }
+            },
+        )
+
+        val added = runCatching {
             wm.addView(trigger, params)
             triggerView = trigger
+            attachRetryCount = 0
+            attachRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+            attachRetryRunnable = null
+            true
+        }.getOrDefault(false)
+
+        if (!added) {
+            scheduleTriggerAttachRetry()
         }
     }
 
-    private fun updateTriggerHeight(triggerHeightDp: Int) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return
+    private fun scheduleTriggerAttachRetry() {
+        if (isDestroyed || attachRetryCount >= 3) return
+        attachRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        val delayMs = when (attachRetryCount) {
+            0 -> 450L
+            1 -> 1200L
+            else -> 2500L
+        }
+        attachRetryCount++
+        val runnable = Runnable {
+            attachRetryRunnable = null
+            ensureTriggerAttached()
+        }
+        attachRetryRunnable = runnable
+        mainHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun isStatusBarHidden(insets: WindowInsets): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return Api30Insets.isStatusBarHidden(insets)
+        }
+        @Suppress("DEPRECATION")
+        return insets.systemWindowInsetTop == 0
+    }
+
+    private fun updateTriggerGeometry(explicitLandscape: Boolean = isLandscapeNow()) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1 || isDestroyed) return
         val wm = windowManager ?: return
         val trigger = triggerView ?: return
         val lp = (trigger.layoutParams as? WindowManager.LayoutParams) ?: return
-        lp.height = resolveTriggerHeightPx(triggerHeightDp)
+        val geom = computeCurrentTriggerGeometry(currentPrefs.value, isLandscape = explicitLandscape)
+        triggerSlopMultiplier = geom.touchSlopMultiplier
+        if (lp.width == geom.widthPx && lp.height == geom.heightPx) return
+        lp.width = geom.widthPx
+        lp.height = geom.heightPx
         runCatching { wm.updateViewLayout(trigger, lp) }
     }
 
     private fun removeTriggerStrip() {
+        attachRetryRunnable?.let { mainHandler.removeCallbacks(it) }
+        attachRetryRunnable = null
         val wm = windowManager ?: return
         val view = triggerView ?: return
         triggerView = null
         runCatching { wm.removeViewImmediate(view) }
     }
 
-    private fun resolveTriggerHeightPx(triggerHeightDp: Int): Int {
+    private fun readStatusBarHeightPx(): Int {
         val density = serviceContext.resources.displayMetrics.density
-        val requestedPx = (triggerHeightDp * density).roundToInt()
         val resId = serviceContext.resources.getIdentifier("status_bar_height", "dimen", "android")
         val statusBarPx = if (resId > 0) serviceContext.resources.getDimensionPixelSize(resId) else 0
-        return maxOf(requestedPx, statusBarPx, (24f * density).roundToInt())
+        return if (statusBarPx > 0) statusBarPx else (24f * density).roundToInt()
     }
 
-    private fun resolveScreenHeightPx(): Int {
+    private fun resolveScreenSizePx(): Pair<Int, Int> {
         val wm = windowManager
         if (wm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return Api30WindowMetrics.heightPx(wm)
+            return Api30WindowMetrics.sizePx(wm)
         }
-        return serviceContext.resources.displayMetrics.heightPixels
+        val dm = serviceContext.resources.displayMetrics
+        return dm.widthPixels.coerceAtLeast(1) to dm.heightPixels.coerceAtLeast(1)
+    }
+
+    private fun resizeOpenPanelForOrientation(isLandscape: Boolean) {
+        val wrapper = sheetWrapper ?: return
+        if (panelRoot == null) return
+        val (screenW, screenH) = resolveScreenSizePx()
+        val density = serviceContext.resources.displayMetrics.density
+        val nextHeight = GlobalShadeDragMath.computeSheetHeightPx(screenH, isLandscape)
+        val nextWidth = GlobalShadeDragMath.computeSheetWidthPx(screenW, density, isLandscape)
+        panelHeightPx = nextHeight.toFloat()
+        wrapper.layoutParams = FrameLayout.LayoutParams(
+            nextWidth,
+            nextHeight,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+        )
+        if (!isDismissing && wrapper.translationY > 0f) {
+            applyPanelTranslation(0f)
+        } else if (wrapper.translationY < -panelHeightPx) {
+            applyPanelTranslation(-panelHeightPx)
+        }
     }
 
     private fun showPanelWindow(initialTranslationFraction: Float) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1 || isDestroyed) return
         val wm = windowManager ?: return
         if (panelRoot != null) return
         isDismissing = false
 
-        val screenHeight = resolveScreenHeightPx()
-        val sheetHeight = GlobalShadeDragMath.computeSheetHeightPx(screenHeight)
+        val isLandscape = isLandscapeNow()
+        val (screenW, screenH) = resolveScreenSizePx()
+        val density = serviceContext.resources.displayMetrics.density
+        val sheetHeight = GlobalShadeDragMath.computeSheetHeightPx(screenH, isLandscape)
+        val sheetWidth = GlobalShadeDragMath.computeSheetWidthPx(screenW, density, isLandscape)
         panelHeightPx = sheetHeight.toFloat()
 
+        currentLockScreenActive.value = isDeviceLocked()
         notificationRepository.refreshAccessStatus()
         currentControls.value = systemPanelController.readSnapshot()
         currentMedia.value = mediaControlRepository.readState()
@@ -305,7 +517,19 @@ class GlobalShadeOverlayHost(
         val root = ShadeRootFrameLayout(
             context = serviceContext,
             onBackPressed = ::dismissAnimated,
-        )
+        ).apply {
+            addOnAttachStateChangeListener(
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) = Unit
+
+                    override fun onViewDetachedFromWindow(v: View) {
+                        if (panelRoot === v) {
+                            mainHandler.post { detachPanelImmediately() }
+                        }
+                    }
+                },
+            )
+        }
         owner.attachTo(root)
 
         val scrim = View(serviceContext).apply {
@@ -349,9 +573,10 @@ class GlobalShadeOverlayHost(
                                 return true
                             }
                             MotionEvent.ACTION_CANCEL -> {
-                                if (draggingUp) {
+                                if (draggingUp && !isDismissing) {
                                     animateSheetTo(0f, dismissOnEnd = false, interactiveWhenOpen = true)
                                 }
+                                draggingUp = false
                                 return true
                             }
                         }
@@ -363,9 +588,9 @@ class GlobalShadeOverlayHost(
 
         val sheetContainer = FrameLayout(serviceContext).apply {
             layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
+                sheetWidth,
                 sheetHeight,
-                Gravity.TOP,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             )
             translationY = initialTranslationFraction * panelHeightPx
         }
@@ -387,6 +612,7 @@ class GlobalShadeOverlayHost(
                 val torchEnabled by actionController.torchEnabledFlow.collectAsStateWithLifecycle(initialValue = false)
                 val controls by currentControls.collectAsStateWithLifecycle()
                 val mediaState by currentMedia.collectAsStateWithLifecycle()
+                val isLocked by currentLockScreenActive.collectAsStateWithLifecycle()
                 val activeQsTiles = QsTileSpecRegistry.parseTileIds(prefs.qsTileOrderSerialized)
 
                 val summary = NotificationShadeLogic.summarizeGroups(
@@ -427,6 +653,7 @@ class GlobalShadeOverlayHost(
                         mediaState = mediaState,
                         showSliders = prefs.notificationPanelShowSliders,
                         globalOverlayConnected = true,
+                        isLockScreenMode = isLocked,
                         onClose = ::dismissAnimated,
                         onDragShadeVertical = { deltaY ->
                             val currentY = sheetWrapper?.translationY ?: 0f
@@ -706,24 +933,27 @@ class GlobalShadeOverlayHost(
         interactiveWhenOpen: Boolean,
     ) {
         val wrapper = sheetWrapper ?: return
+        val token = ++animationToken
         activeAnimator?.cancel()
         val startY = wrapper.translationY
         val animator = ValueAnimator.ofFloat(startY, targetTranslationY).apply {
             duration = if (dismissOnEnd) 170L else 190L
             interpolator = if (dismissOnEnd) AccelerateInterpolator() else DecelerateInterpolator()
             addUpdateListener { anim ->
-                applyPanelTranslation(anim.animatedValue as Float)
+                if (token == animationToken) {
+                    applyPanelTranslation(anim.animatedValue as Float)
+                }
             }
             addListener(
                 object : AnimatorListenerAdapter() {
-                    private var cancelled = false
-
                     override fun onAnimationCancel(animation: Animator) {
-                        cancelled = true
+                        if (token == animationToken && dismissOnEnd) {
+                            detachPanelImmediately()
+                        }
                     }
 
                     override fun onAnimationEnd(animation: Animator) {
-                        if (cancelled) return
+                        if (token != animationToken) return
                         if (dismissOnEnd) {
                             detachPanelImmediately()
                         } else if (interactiveWhenOpen) {
@@ -751,7 +981,12 @@ class GlobalShadeOverlayHost(
     }
 
     private fun dismissAnimated() {
-        if (isDismissing || panelRoot == null) return
+        if (panelRoot == null) return
+        if (isDismissing) {
+            // Second Back/tap immediately clears any stuck closing animation
+            detachPanelImmediately()
+            return
+        }
         isDismissing = true
         animateSheetTo(
             targetTranslationY = -panelHeightPx,
@@ -761,6 +996,7 @@ class GlobalShadeOverlayHost(
     }
 
     private fun detachPanelImmediately() {
+        animationToken++
         activeAnimator?.cancel()
         activeAnimator = null
         panelCollectorsJob?.cancel()
@@ -838,10 +1074,10 @@ class GlobalShadeOverlayHost(
 
     @RequiresApi(Build.VERSION_CODES.LOLLIPOP_MR1)
     private object Api22OverlayParams {
-        fun createTriggerParams(heightPx: Int): WindowManager.LayoutParams {
+        fun createTriggerParams(widthPx: Int, heightPx: Int): WindowManager.LayoutParams {
             return WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                heightPx,
+                widthPx.coerceAtLeast(1),
+                heightPx.coerceAtLeast(1),
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -849,7 +1085,7 @@ class GlobalShadeOverlayHost(
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT,
             ).apply {
-                gravity = Gravity.TOP or Gravity.START
+                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     Api28CutoutSupport.allowShortEdges(this)
                 }
@@ -895,7 +1131,17 @@ class GlobalShadeOverlayHost(
 
     @RequiresApi(Build.VERSION_CODES.R)
     private object Api30WindowMetrics {
-        fun heightPx(wm: WindowManager): Int = wm.currentWindowMetrics.bounds.height()
+        fun sizePx(wm: WindowManager): Pair<Int, Int> {
+            val b = wm.currentWindowMetrics.bounds
+            return b.width().coerceAtLeast(1) to b.height().coerceAtLeast(1)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private object Api30Insets {
+        fun isStatusBarHidden(insets: WindowInsets): Boolean {
+            return !insets.isVisible(WindowInsets.Type.statusBars())
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)

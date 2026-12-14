@@ -34,6 +34,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
                         BootReceiverEntryPoint::class.java,
                     )
                     entryPoint.appLayoutRepository().reconcileWithInstalledApps()
+                    AkAccessibilityService.ensureOverlayTriggerAttached()
                 } catch (_: Throwable) {
                     // Never crash broadcast receiver on locked/booting storage
                 } finally {

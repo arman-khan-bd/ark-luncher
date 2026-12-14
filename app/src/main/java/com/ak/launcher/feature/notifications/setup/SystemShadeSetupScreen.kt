@@ -260,6 +260,20 @@ fun SystemShadeSetupScreen(
                         active = prefs.shadeVibrationEnabled,
                         onClick = { viewModel.setShadeVibrationEnabled(!prefs.shadeVibrationEnabled) },
                     )
+                    AkCommandRow(
+                        command = "Compact pull-handle in fullscreen games & video",
+                        metaTag = if (prefs.shadeCompactInFullscreen) "ON" else "OFF",
+                        leadingIcon = Icons.Outlined.Tune,
+                        active = prefs.shadeCompactInFullscreen,
+                        onClick = { viewModel.setShadeCompactInFullscreen(!prefs.shadeCompactInFullscreen) },
+                    )
+                    AkCommandRow(
+                        command = "Allow quick controls on Lock Screen",
+                        metaTag = if (prefs.shadeAllowOnLockScreen) "ON" else "OFF",
+                        leadingIcon = Icons.Outlined.Lock,
+                        active = prefs.shadeAllowOnLockScreen,
+                        onClick = { viewModel.setShadeAllowOnLockScreen(!prefs.shadeAllowOnLockScreen) },
+                    )
                     if (perms.accessibilityConnected) {
                         AkCommandRow(
                             command = "Test Global Overlay Panel Now",

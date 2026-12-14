@@ -14,6 +14,7 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
 data class NotificationReplyAction(
@@ -118,6 +120,10 @@ class NotificationRepository @Inject constructor(
     private val localSnoozeJobs = ConcurrentHashMap<String, Job>()
     private val localSnoozedEntries = ConcurrentHashMap<String, SnoozedNotificationModel>()
     private var refreshJob: Job? = null
+    @Volatile
+    private var lastHistoryDigest: String = ""
+    @Volatile
+    private var lastHistoryWriteElapsedMs: Long = 0L
 
     @Volatile
     private var listenerRef: WeakReference<AkNotificationListener> = WeakReference(null)
@@ -145,10 +151,12 @@ class NotificationRepository @Inject constructor(
 
     init {
         scope.launch {
-            appRuleDao.observeAll().collect { rules ->
-                _mutedPackages.value = rules.filter { it.isHidden }.map { it.packageName }.toSet()
-                _pinnedPackages.value = rules.filter { it.isPinned }.map { it.packageName }.toSet()
-            }
+            appRuleDao.observeAll()
+                .catch { /* keep defaults cleanly if storage unavailable */ }
+                .collect { rules ->
+                    _mutedPackages.value = rules.filter { it.isHidden }.map { it.packageName }.toSet()
+                    _pinnedPackages.value = rules.filter { it.isPinned }.map { it.packageName }.toSet()
+                }
         }
     }
 
@@ -188,8 +196,10 @@ class NotificationRepository @Inject constructor(
         rankingMap: NotificationListenerService.RankingMap? = null,
     ) {
         val raw = notifications?.toList().orEmpty()
+        val shouldCoalesce = _groups.value.isNotEmpty()
         refreshJob?.cancel()
         refreshJob = scope.launch {
+            if (shouldCoalesce) delay(110L)
             val childGroupKeys = raw
                 .filter { (it.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0 }
                 .mapNotNull { it.groupKey }
@@ -232,6 +242,14 @@ class NotificationRepository @Inject constructor(
 
     private suspend fun persistActiveHistory(entries: List<NotificationEntryModel>) {
         if (entries.isEmpty()) return
+        val digest = entries.joinToString("|") { "${it.key}@${it.postTimeMs}:${it.title}:${it.text.take(40)}" }
+        val elapsedNow = SystemClock.elapsedRealtime()
+        if (digest == lastHistoryDigest) return
+        val onlyOngoingUpdate = entries.all { it.isOngoing } && (elapsedNow - lastHistoryWriteElapsedMs < 1_500L)
+        if (onlyOngoingUpdate) return
+        lastHistoryDigest = digest
+        lastHistoryWriteElapsedMs = elapsedNow
+
         val now = System.currentTimeMillis()
         val entities = entries.map { entry ->
             val body = when {
@@ -501,7 +519,7 @@ class NotificationRepository @Inject constructor(
         sbn: StatusBarNotification,
         rankingMap: NotificationListenerService.RankingMap?,
         rankingOut: NotificationListenerService.Ranking,
-    ): NotificationEntryModel? {
+    ): NotificationEntryModel? = try {
         val notification = sbn.notification
         val extras = notification.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
@@ -524,97 +542,101 @@ class NotificationRepository @Inject constructor(
             emptyList()
         }
 
-        if (title.isEmpty() && text.isEmpty() && textLines.isEmpty() && messages.isEmpty()) return null
-
-        val progress = extras?.getInt(Notification.EXTRA_PROGRESS, 0) ?: 0
-        val progressMax = extras?.getInt(Notification.EXTRA_PROGRESS_MAX, 0) ?: 0
-        val progressIndeterminate = extras?.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false) ?: false
-        val isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0 || !sbn.isClearable
-
-        val actions = notification.actions.orEmpty()
-        val replyAction = actions.firstNotNullOfOrNull { action ->
-            val remote = action.remoteInputs?.firstOrNull()
-            val pi = action.actionIntent
-            if (remote != null && pi != null) {
-                val choices = remote.choices
-                    ?.mapNotNull { it?.toString()?.trim()?.takeIf { c -> c.isNotEmpty() } }
-                    ?.take(4)
-                    ?: emptyList()
-                NotificationReplyAction(
-                    label = action.title?.toString()?.ifBlank { "Reply" } ?: "Reply",
-                    remoteInput = remote,
-                    actionIntent = pi,
-                    choices = choices,
-                )
-            } else {
-                null
-            }
-        }
-
-        val buttonActions = actions.mapIndexedNotNull { idx, action ->
-            val pi = action.actionIntent
-            val label = action.title?.toString()?.trim().orEmpty()
-            val hasRemote = !action.remoteInputs.isNullOrEmpty()
-            if (pi != null && label.isNotEmpty() && !hasRemote) {
-                NotificationButtonAction(index = idx, label = label, actionIntent = pi)
-            } else {
-                null
-            }
-        }.take(4)
-
-        val hasRanking = rankingMap?.getRanking(sbn.key, rankingOut) == true
-        val rankingImportance = if (hasRanking && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            Api24Ranking.importance(rankingOut)
-        } else {
+        if (title.isEmpty() && text.isEmpty() && textLines.isEmpty() && messages.isEmpty()) {
             null
+        } else {
+            val progress = extras?.getInt(Notification.EXTRA_PROGRESS, 0) ?: 0
+            val progressMax = extras?.getInt(Notification.EXTRA_PROGRESS_MAX, 0) ?: 0
+            val progressIndeterminate = extras?.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false) ?: false
+            val isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0 || !sbn.isClearable
+
+            val actions = notification.actions.orEmpty()
+            val replyAction = actions.firstNotNullOfOrNull { action ->
+                val remote = action.remoteInputs?.firstOrNull()
+                val pi = action.actionIntent
+                if (remote != null && pi != null) {
+                    val choices = remote.choices
+                        ?.mapNotNull { it?.toString()?.trim()?.takeIf { c -> c.isNotEmpty() } }
+                        ?.take(4)
+                        ?: emptyList()
+                    NotificationReplyAction(
+                        label = action.title?.toString()?.ifBlank { "Reply" } ?: "Reply",
+                        remoteInput = remote,
+                        actionIntent = pi,
+                        choices = choices,
+                    )
+                } else {
+                    null
+                }
+            }
+
+            val buttonActions = actions.mapIndexedNotNull { idx, action ->
+                val pi = action.actionIntent
+                val label = action.title?.toString()?.trim().orEmpty()
+                val hasRemote = !action.remoteInputs.isNullOrEmpty()
+                if (pi != null && label.isNotEmpty() && !hasRemote) {
+                    NotificationButtonAction(index = idx, label = label, actionIntent = pi)
+                } else {
+                    null
+                }
+            }.take(4)
+
+            val hasRanking = rankingMap?.getRanking(sbn.key, rankingOut) == true
+            val rankingImportance = if (hasRanking && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                Api24Ranking.importance(rankingOut)
+            } else {
+                null
+            }
+            val isAmbient = hasRanking && rankingOut.isAmbient
+            @Suppress("DEPRECATION")
+            val legacyPriority = notification.priority
+            val isSilent = NotificationShadeLogic.isSilentNotification(
+                rankingImportance = rankingImportance,
+                legacyPriority = legacyPriority,
+                isAmbient = isAmbient,
+            )
+
+            val hasShortcutConversation = hasRanking &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                Api31Ranking.isConversation(rankingOut)
+            val isConversation = NotificationShadeLogic.isConversationNotification(
+                category = notification.category,
+                hasMessagesExtra = messages.isNotEmpty() || conversationTitle.isNotEmpty(),
+                hasReplyAction = replyAction != null,
+                hasConversationShortcut = hasShortcutConversation,
+            )
+
+            val cacheKey = "${sbn.key}@${sbn.postTime}"
+            val largeIcon = loadLargeIcon(cacheKey, notification, extras)
+            val bigPicture = loadBigPicture(cacheKey, extras)
+
+            NotificationEntryModel(
+                key = sbn.key,
+                packageName = sbn.packageName,
+                appName = loadAppLabel(sbn.packageName),
+                title = title.ifEmpty { loadAppLabel(sbn.packageName) },
+                subText = subText,
+                conversationTitle = conversationTitle,
+                text = text,
+                textLines = textLines,
+                messages = messages,
+                largeIcon = largeIcon,
+                bigPicture = bigPicture,
+                postTimeMs = sbn.postTime,
+                isClearable = sbn.isClearable,
+                isOngoing = isOngoing,
+                isConversation = isConversation,
+                isSilent = isSilent,
+                progress = progress,
+                progressMax = progressMax,
+                progressIndeterminate = progressIndeterminate,
+                contentIntent = notification.contentIntent,
+                replyAction = replyAction,
+                buttonActions = buttonActions,
+            )
         }
-        val isAmbient = hasRanking && rankingOut.isAmbient
-        @Suppress("DEPRECATION")
-        val legacyPriority = notification.priority
-        val isSilent = NotificationShadeLogic.isSilentNotification(
-            rankingImportance = rankingImportance,
-            legacyPriority = legacyPriority,
-            isAmbient = isAmbient,
-        )
-
-        val hasShortcutConversation = hasRanking &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            Api31Ranking.isConversation(rankingOut)
-        val isConversation = NotificationShadeLogic.isConversationNotification(
-            category = notification.category,
-            hasMessagesExtra = messages.isNotEmpty() || conversationTitle.isNotEmpty(),
-            hasReplyAction = replyAction != null,
-            hasConversationShortcut = hasShortcutConversation,
-        )
-
-        val cacheKey = "${sbn.key}@${sbn.postTime}"
-        val largeIcon = loadLargeIcon(cacheKey, notification, extras)
-        val bigPicture = loadBigPicture(cacheKey, extras)
-
-        return NotificationEntryModel(
-            key = sbn.key,
-            packageName = sbn.packageName,
-            appName = loadAppLabel(sbn.packageName),
-            title = title.ifEmpty { loadAppLabel(sbn.packageName) },
-            subText = subText,
-            conversationTitle = conversationTitle,
-            text = text,
-            textLines = textLines,
-            messages = messages,
-            largeIcon = largeIcon,
-            bigPicture = bigPicture,
-            postTimeMs = sbn.postTime,
-            isClearable = sbn.isClearable,
-            isOngoing = isOngoing,
-            isConversation = isConversation,
-            isSilent = isSilent,
-            progress = progress,
-            progressMax = progressMax,
-            progressIndeterminate = progressIndeterminate,
-            contentIntent = notification.contentIntent,
-            replyAction = replyAction,
-            buttonActions = buttonActions,
-        )
+    } catch (_: Throwable) {
+        null
     }
 
     private fun loadLargeIcon(

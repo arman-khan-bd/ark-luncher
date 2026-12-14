@@ -1,6 +1,7 @@
 package com.ak.launcher.core.system
 
 import android.accessibilityservice.AccessibilityService
+import android.content.res.Configuration
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import com.ak.launcher.feature.notifications.overlay.GlobalShadeOverlayHost
@@ -22,9 +23,17 @@ class AkAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instanceRef = WeakReference(this)
-        if (shadeOverlayHost == null) {
+        val existing = shadeOverlayHost
+        if (existing == null) {
             shadeOverlayHost = GlobalShadeOverlayHost(this).also { it.start() }
+        } else {
+            existing.ensureTriggerAttached()
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        shadeOverlayHost?.onConfigurationChanged(newConfig)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -50,23 +59,27 @@ class AkAccessibilityService : AccessibilityService() {
 
         fun isGlobalOverlayReady(): Boolean = isConnected() && isGlobalOverlaySupported()
 
+        fun ensureOverlayTriggerAttached() {
+            instanceRef.get()?.shadeOverlayHost?.ensureTriggerAttached()
+        }
+
         fun openGlobalPanel(): Boolean {
             return instanceRef.get()?.shadeOverlayHost?.openProgrammatically() == true
         }
 
         fun openSystemNotifications(): Boolean {
             val service = instanceRef.get() ?: return false
-            return service.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+            return runCatching { service.performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS) }.getOrDefault(false)
         }
 
         fun openSystemQuickSettings(): Boolean {
             val service = instanceRef.get() ?: return false
-            return service.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+            return runCatching { service.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS) }.getOrDefault(false)
         }
 
         fun openPowerMenu(): Boolean {
             val service = instanceRef.get() ?: return false
-            return service.performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
+            return runCatching { service.performGlobalAction(GLOBAL_ACTION_POWER_DIALOG) }.getOrDefault(false)
         }
 
         fun isLockScreenSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
@@ -74,7 +87,7 @@ class AkAccessibilityService : AccessibilityService() {
         fun lockScreen(): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
             val service = instanceRef.get() ?: return false
-            return service.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
+            return runCatching { service.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) }.getOrDefault(false)
         }
 
         fun isScreenshotSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
@@ -82,7 +95,7 @@ class AkAccessibilityService : AccessibilityService() {
         fun takeScreenshot(): Boolean {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
             val service = instanceRef.get() ?: return false
-            return service.performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+            return runCatching { service.performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT) }.getOrDefault(false)
         }
     }
 }

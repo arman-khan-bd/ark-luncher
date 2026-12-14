@@ -108,6 +108,14 @@ class SystemShadeSetupViewModel @Inject constructor(
         viewModelScope.launch { preferencesManager.setShadeVibrationEnabled(enabled) }
     }
 
+    fun setShadeAllowOnLockScreen(allow: Boolean) {
+        viewModelScope.launch { preferencesManager.setShadeAllowOnLockScreen(allow) }
+    }
+
+    fun setShadeCompactInFullscreen(compact: Boolean) {
+        viewModelScope.launch { preferencesManager.setShadeCompactInFullscreen(compact) }
+    }
+
     fun previewGlobalPanel(): Boolean {
         return AkAccessibilityService.openGlobalPanel()
     }

@@ -82,8 +82,10 @@ class AkNotificationListener : NotificationListenerService() {
     }
 
     private fun refreshAll(rankingMap: RankingMap?) {
-        val active = runCatching { activeNotifications }.getOrNull()
-        repository.refreshFromNotifications(active, rankingMap)
+        runCatching {
+            val active = activeNotifications
+            repository.refreshFromNotifications(active, rankingMap)
+        }
     }
 
     private fun safeCurrentRanking(): RankingMap? = runCatching { currentRanking }.getOrNull()

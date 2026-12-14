@@ -464,6 +464,18 @@ fun AdvancedSettingsScreen(
                                 onClick = { viewModel.setShadeVibrationEnabled(!prefs.shadeVibrationEnabled) },
                             )
                             AkCommandRow(
+                                command = "Compact trigger handle in fullscreen games & video",
+                                metaTag = if (prefs.shadeCompactInFullscreen) "ON" else "OFF",
+                                active = prefs.shadeCompactInFullscreen,
+                                onClick = { viewModel.setShadeCompactInFullscreen(!prefs.shadeCompactInFullscreen) },
+                            )
+                            AkCommandRow(
+                                command = "Allow shade quick controls on Lock Screen",
+                                metaTag = if (prefs.shadeAllowOnLockScreen) "ON" else "OFF",
+                                active = prefs.shadeAllowOnLockScreen,
+                                onClick = { viewModel.setShadeAllowOnLockScreen(!prefs.shadeAllowOnLockScreen) },
+                            )
+                            AkCommandRow(
                                 command = "Global Pull-Down Shade Setup & Permissions",
                                 metaTag = if (uiState.permissions.accessibilityPower) "ACTIVE" else "SETUP",
                                 active = uiState.permissions.accessibilityPower,

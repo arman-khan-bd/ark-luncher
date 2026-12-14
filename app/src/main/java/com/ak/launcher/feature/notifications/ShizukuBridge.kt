@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.TimeUnit
@@ -56,7 +57,16 @@ class ShizukuBridge @Inject constructor(
 
     fun isReady(): Boolean = refreshStatus() == ShizukuStatus.READY
 
+    @Volatile
+    private var lastInstallCheckElapsedMs = 0L
+    @Volatile
+    private var cachedManagerInstalled = false
+
     fun isManagerInstalled(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (lastInstallCheckElapsedMs > 0L && now - lastInstallCheckElapsedMs < 10_000L) {
+            return cachedManagerInstalled
+        }
         return runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Api33Pm.hasPackage(context.packageManager, SHIZUKU_PACKAGE)
@@ -65,7 +75,10 @@ class ShizukuBridge @Inject constructor(
                 context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
                 true
             }
-        }.getOrDefault(false)
+        }.getOrDefault(false).also {
+            cachedManagerInstalled = it
+            lastInstallCheckElapsedMs = now
+        }
     }
 
     fun requestPermissionOrOpenManager(): Boolean {

@@ -192,6 +192,8 @@ class SettingsViewModel @Inject constructor(
     fun setShadeAccentPreset(preset: AccentPreset?) = launch { preferencesManager.setShadeAccentPreset(preset) }
     fun setShadeQsColumns(columns: Int) = launch { preferencesManager.setShadeQsColumns(columns) }
     fun setShadeVibrationEnabled(enabled: Boolean) = launch { preferencesManager.setShadeVibrationEnabled(enabled) }
+    fun setShadeAllowOnLockScreen(allow: Boolean) = launch { preferencesManager.setShadeAllowOnLockScreen(allow) }
+    fun setShadeCompactInFullscreen(compact: Boolean) = launch { preferencesManager.setShadeCompactInFullscreen(compact) }
 
     fun addCustomCommand(trigger: String, targetCommand: String) {
         val cleanTrigger = trigger.trim().lowercase(Locale.US)
