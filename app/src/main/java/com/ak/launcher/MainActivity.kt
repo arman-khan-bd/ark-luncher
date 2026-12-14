@@ -51,6 +51,19 @@ class MainActivity : FragmentActivity() {
 
     private var pendingRoute by mutableStateOf<String?>(null)
     private var openShadeSignal by mutableIntStateOf(0)
+    private var navigateHomeForShadeSignal by mutableIntStateOf(0)
+
+    override fun onResume() {
+        super.onResume()
+        AkAccessibilityService.onLauncherForegroundChanged(true)
+        AkAccessibilityService.ensureOverlayTriggerAttached()
+        notificationRepository.refreshAccessStatus()
+    }
+
+    override fun onPause() {
+        AkAccessibilityService.onLauncherForegroundChanged(false)
+        super.onPause()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,14 +88,16 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            val globalBarHandlesTop = prefs.globalShadeOverlayEnabled &&
-                prefs.notificationPanelEnabled &&
-                prefs.statusBarEnabled &&
-                prefs.hideSystemStatusBar &&
-                AkAccessibilityService.isGlobalOverlayReady()
-
-            val showInLauncherBar = prefs.statusBarEnabled && !globalBarHandlesTop
-            val reserveCustomTopDp = if (prefs.hideSystemStatusBar && prefs.statusBarEnabled) 28 else 0
+            val globalBarShowing by AkAccessibilityService.globalStatusBarShowingFlow.collectAsStateWithLifecycle()
+            val showInLauncherBar = prefs.statusBarEnabled && !globalBarShowing
+            val barResId = resources.getIdentifier("status_bar_height", "dimen", "android")
+            val barPx = if (barResId > 0) resources.getDimensionPixelSize(barResId) else 0
+            val barHeightDpInt = if (barPx > 0) {
+                (barPx / resources.displayMetrics.density).toInt().coerceIn(28, 48)
+            } else {
+                28
+            }
+            val reserveCustomTopDp = if (prefs.statusBarEnabled && prefs.hideSystemStatusBar) barHeightDpInt else 0
 
             AkLauncherTheme(preferences = prefs) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -92,6 +107,7 @@ class MainActivity : FragmentActivity() {
                         onPendingRouteConsumed = { pendingRoute = null },
                         extraTopPaddingDp = reserveCustomTopDp,
                         openShadeSignal = openShadeSignal,
+                        navigateHomeForShadeSignal = navigateHomeForShadeSignal,
                     )
                     if (showInLauncherBar) {
                         val telemetry by telemetryRepository.telemetryFlow.collectAsStateWithLifecycle(
@@ -109,11 +125,12 @@ class MainActivity : FragmentActivity() {
                                 notificationIcons = barIcons,
                                 totalNotificationCount = totalNotifs,
                                 showNotificationIcons = prefs.statusBarShowNotifIcons,
-                                heightDp = 28.dp,
+                                heightDp = barHeightDpInt.dp,
                                 opaqueCover = prefs.hideSystemStatusBar,
                                 onStatusBarTap = {
                                     if (!AkAccessibilityService.openGlobalPanel()) {
                                         openShadeSignal++
+                                        navigateHomeForShadeSignal++
                                     }
                                 },
                                 modifier = Modifier
@@ -128,6 +145,7 @@ class MainActivity : FragmentActivity() {
                                                     dragY = -999f
                                                     if (!AkAccessibilityService.openGlobalPanel()) {
                                                         openShadeSignal++
+                                                        navigateHomeForShadeSignal++
                                                     }
                                                 }
                                             },

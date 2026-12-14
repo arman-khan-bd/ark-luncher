@@ -2,6 +2,7 @@ package com.ak.launcher
 
 import com.ak.launcher.feature.notifications.overlay.GlobalShadeDragMath
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -54,5 +55,48 @@ class GlobalShadeCustomStatusBarMathTest {
         assertEquals((128f * 3.0f).toInt(), fullscreen.widthPx)
         assertEquals(60, fullscreen.heightPx)
         assertTrue(fullscreen.touchSlopMultiplier > 1.5f)
+    }
+
+    @Test
+    fun quickSwipeUpVelocityDismissesEvenOnShortDragDistance() {
+        assertTrue(
+            GlobalShadeDragMath.shouldDismissAfterSwipeUp(
+                currentTranslationY = -36f,
+                panelHeightPx = 2000f,
+                velocityYPxPerSec = -700f,
+            ),
+        )
+        assertFalse(
+            GlobalShadeDragMath.shouldDismissAfterSwipeUp(
+                currentTranslationY = -36f,
+                panelHeightPx = 2000f,
+                velocityYPxPerSec = 0f,
+            ),
+        )
+    }
+
+    @Test
+    fun quickFlingFromFeedBottomEdgeTriggersTopHideOnlyAtBottomOrDraggedUp() {
+        assertTrue(
+            GlobalShadeDragMath.shouldQuickFlingDismissFromFeed(
+                atBottomEdge = true,
+                unconsumedVelocityY = -800f,
+                draggedUpDistancePx = 0f,
+            ),
+        )
+        assertTrue(
+            GlobalShadeDragMath.shouldQuickFlingDismissFromFeed(
+                atBottomEdge = false,
+                unconsumedVelocityY = -320f,
+                draggedUpDistancePx = 48f,
+            ),
+        )
+        assertFalse(
+            GlobalShadeDragMath.shouldQuickFlingDismissFromFeed(
+                atBottomEdge = false,
+                unconsumedVelocityY = -900f,
+                draggedUpDistancePx = 0f,
+            ),
+        )
     }
 }

@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -25,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -47,9 +50,9 @@ import java.util.Locale
 /**
  * Custom sci-fi HUD replacement Status Bar:
  * - Left: active notification icons (plus overflow count)
- * - Center: centered HUD digital clock
  * - Right: 2-SIM stacked 1-column signal strength (active mobile data SIM colored),
- *          Wi-Fi strength arcs, and circular battery ring with percentage inside.
+ *          combined circular Battery + Wi-Fi strength gauge with percentage centered inside,
+ *          and right-aligned HUD clock.
  */
 @Composable
 fun AkCustomStatusBar(
@@ -88,95 +91,115 @@ fun AkCustomStatusBar(
             .then(clickableMod)
             .padding(horizontal = 10.dp),
     ) {
-        // LEFT: Notification Icons
         Row(
-            modifier = Modifier.align(Alignment.CenterStart),
+            modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (showNotificationIcons && notificationIcons.isNotEmpty()) {
-                val visible = notificationIcons.take(4)
-                visible.forEach { item ->
-                    val bmp = item.icon
-                    if (bmp != null) {
-                        Image(
-                            bitmap = bmp,
-                            contentDescription = item.appName,
-                            contentScale = ContentScale.Crop,
-                            colorFilter = ColorFilter.tint(accent),
-                            modifier = Modifier
-                                .size(13.dp)
-                                .clip(CircleShape),
+            // LEFT: Notification Icons
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clipToBounds(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                if (showNotificationIcons && notificationIcons.isNotEmpty()) {
+                    val visible = notificationIcons.take(5)
+                    visible.forEach { item ->
+                        val smallBmp = item.smallIcon
+                        val appBmp = item.icon
+                        when {
+                            smallBmp != null -> {
+                                Image(
+                                    bitmap = smallBmp,
+                                    contentDescription = item.appName,
+                                    contentScale = ContentScale.Fit,
+                                    colorFilter = ColorFilter.tint(accent),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                            appBmp != null -> {
+                                Image(
+                                    bitmap = appBmp,
+                                    contentDescription = item.appName,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .clip(CircleShape),
+                                )
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.Notifications,
+                                    contentDescription = item.appName,
+                                    tint = accent,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                        }
+                    }
+                    val overflowApps = notificationIcons.size - visible.size
+                    if (overflowApps > 0) {
+                        Text(
+                            text = "+$overflowApps",
+                            style = styles.consoleCaption.copy(fontSize = 8.sp),
+                            color = accent,
+                            maxLines = 1,
                         )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.Notifications,
-                            contentDescription = item.appName,
-                            tint = accent,
-                            modifier = Modifier.size(12.dp),
+                    } else if (totalNotificationCount > visible.size) {
+                        Text(
+                            text = "$totalNotificationCount",
+                            style = styles.consoleCaption.copy(fontSize = 8.sp),
+                            color = AkColors.SoftCyan,
+                            maxLines = 1,
                         )
                     }
-                }
-                val overflowApps = notificationIcons.size - visible.size
-                if (overflowApps > 0) {
-                    Text(
-                        text = "+$overflowApps",
-                        style = styles.consoleCaption.copy(fontSize = 8.sp),
-                        color = accent,
+                } else if (totalNotificationCount > 0) {
+                    Icon(
+                        imageVector = Icons.Outlined.Notifications,
+                        contentDescription = "Notifications",
+                        tint = accent,
+                        modifier = Modifier.size(13.dp),
                     )
-                } else if (totalNotificationCount > visible.size) {
                     Text(
                         text = "$totalNotificationCount",
                         style = styles.consoleCaption.copy(fontSize = 8.sp),
-                        color = AkColors.SoftCyan,
+                        color = accent,
+                        maxLines = 1,
                     )
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
                 }
-            } else if (totalNotificationCount > 0) {
-                Icon(
-                    imageVector = Icons.Outlined.Notifications,
-                    contentDescription = "Notifications",
-                    tint = accent,
-                    modifier = Modifier.size(12.dp),
+            }
+
+            // RIGHT: Dual-SIM 1-Column + Combined Battery/Wi-Fi Circle + Right-Side Clock
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                DualSimColumnMeter(
+                    simSlots = telemetry.simSlots,
+                    accentColor = accent,
+                )
+                CombinedBatteryWifiCircleGauge(
+                    percent = telemetry.batteryPercent,
+                    isCharging = telemetry.isCharging,
+                    wifiConnected = telemetry.wifiConnected,
+                    wifiSignalLevel = telemetry.wifiSignalLevel,
+                    accentColor = accent,
+                    gaugeSizeDp = 26.dp,
                 )
                 Text(
-                    text = "$totalNotificationCount",
-                    style = styles.consoleCaption.copy(fontSize = 8.sp),
-                    color = accent,
+                    text = clockStr,
+                    style = styles.menuItem.copy(
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = AkColors.Text,
+                    maxLines = 1,
                 )
             }
-        }
-
-        // CENTER: Centered Clock
-        Text(
-            text = clockStr,
-            style = styles.menuItem.copy(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-            ),
-            color = AkColors.Text,
-            modifier = Modifier.align(Alignment.Center),
-        )
-
-        // RIGHT: Dual-SIM 1-Column + Wi-Fi + Circular Battery (%)
-        Row(
-            modifier = Modifier.align(Alignment.CenterEnd),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            DualSimColumnMeter(
-                simSlots = telemetry.simSlots,
-                accentColor = accent,
-            )
-            WifiSignalGlyph(
-                wifiConnected = telemetry.wifiConnected,
-                signalLevel = telemetry.wifiSignalLevel,
-                accentColor = accent,
-            )
-            CircularBatteryGauge(
-                percent = telemetry.batteryPercent,
-                isCharging = telemetry.isCharging,
-                accentColor = accent,
-            )
         }
 
         HorizontalDivider(
@@ -306,6 +329,99 @@ fun WifiSignalGlyph(
                 cap = StrokeCap.Round,
             )
         }
+    }
+}
+
+/**
+ * Combined circular Battery + Wi-Fi strength HUD gauge:
+ * - Outer ring (circle shape): 4 circular Wi-Fi signal strength arcs (1..4 lit when connected)
+ * - Inner ring (circle): continuous battery percentage arc
+ * - Center: battery percentage (`85%`)
+ */
+@Composable
+fun CombinedBatteryWifiCircleGauge(
+    percent: Int,
+    isCharging: Boolean,
+    wifiConnected: Boolean,
+    wifiSignalLevel: Int,
+    accentColor: Color,
+    gaugeSizeDp: Dp = 26.dp,
+    modifier: Modifier = Modifier,
+) {
+    val styles = LocalAkTextStyles.current
+    val cleanPct = percent.coerceIn(0, 100)
+    val low = cleanPct <= 15 && !isCharging
+    val batteryColor = if (low) AkColors.Red else accentColor
+    val litWifiArcs = if (wifiConnected) wifiSignalLevel.coerceIn(1, 4) else 0
+    val fontSize = if (gaugeSizeDp >= 30.dp) 8.sp else 6.0.sp
+
+    Box(
+        modifier = modifier.size(gaugeSizeDp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val outerStroke = 1.4.dp.toPx()
+            val innerStroke = 1.6.dp.toPx()
+            val ringGap = 1.2.dp.toPx()
+
+            // Outer circular 4-segment Wi-Fi strength halo
+            val outerInset = outerStroke / 2f
+            val outerSize = Size(size.width - outerStroke, size.height - outerStroke)
+            val segmentStarts = listOf(-128f, -38f, 52f, 142f)
+            segmentStarts.forEachIndexed { idx, startAngle ->
+                val lit = wifiConnected && idx < litWifiArcs
+                drawArc(
+                    color = when {
+                        lit -> accentColor
+                        wifiConnected -> AkColors.Line.copy(alpha = 0.42f)
+                        else -> AkColors.Line.copy(alpha = 0.24f)
+                    },
+                    startAngle = startAngle,
+                    sweepAngle = 68f,
+                    useCenter = false,
+                    topLeft = Offset(outerInset, outerInset),
+                    size = outerSize,
+                    style = Stroke(width = outerStroke, cap = StrokeCap.Round),
+                )
+            }
+
+            // Inner circular battery arc
+            val innerInset = outerStroke + ringGap + innerStroke / 2f
+            val innerDim = (size.minDimension - innerInset * 2f).coerceAtLeast(2f)
+            val innerSize = Size(innerDim, innerDim)
+            drawArc(
+                color = AkColors.Line.copy(alpha = 0.45f),
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = Offset(innerInset, innerInset),
+                size = innerSize,
+                style = Stroke(width = innerStroke),
+            )
+            drawArc(
+                color = batteryColor,
+                startAngle = -90f,
+                sweepAngle = 360f * (cleanPct / 100f),
+                useCenter = false,
+                topLeft = Offset(innerInset, innerInset),
+                size = innerSize,
+                style = Stroke(width = innerStroke, cap = StrokeCap.Round),
+            )
+        }
+        Text(
+            text = "${cleanPct}%",
+            style = styles.consoleCaption.copy(
+                fontSize = fontSize,
+                fontWeight = FontWeight.Bold,
+                lineHeight = fontSize,
+            ),
+            color = when {
+                low -> AkColors.Red
+                isCharging -> accentColor
+                else -> AkColors.Text
+            },
+            maxLines = 1,
+        )
     }
 }
 

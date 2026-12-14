@@ -283,7 +283,7 @@ fun SystemShadeSetupScreen(
                         onClick = { viewModel.setShadeAllowOnLockScreen(!prefs.shadeAllowOnLockScreen) },
                     )
                     AkCommandRow(
-                        command = "Custom HUD Status Bar (Notif Icons, Clock, Dual-SIM, Wi-Fi, Battery Ring)",
+                        command = "Custom HUD Status Bar (Notif Icons, Dual-SIM, Battery+WiFi Circle, Right Clock)",
                         metaTag = if (prefs.statusBarEnabled) "ON" else "OFF",
                         leadingIcon = Icons.Outlined.Tune,
                         active = prefs.statusBarEnabled,

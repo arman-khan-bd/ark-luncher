@@ -31,9 +31,16 @@ fun AkNavHost(
     onPendingRouteConsumed: () -> Unit = {},
     extraTopPaddingDp: Int = 0,
     openShadeSignal: Int = 0,
+    navigateHomeForShadeSignal: Int = 0,
     modifier: Modifier = Modifier,
 ) {
     val navController = rememberNavController()
+
+    LaunchedEffect(navigateHomeForShadeSignal) {
+        if (navigateHomeForShadeSignal > 0 && navController.currentDestination?.route != AkRoute.Home.route) {
+            navController.popBackStack(AkRoute.Home.route, inclusive = false)
+        }
+    }
 
     LaunchedEffect(pendingRoute) {
         if (!pendingRoute.isNullOrBlank()) {

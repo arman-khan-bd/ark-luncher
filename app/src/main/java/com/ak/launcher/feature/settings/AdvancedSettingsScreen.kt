@@ -478,7 +478,7 @@ fun AdvancedSettingsScreen(
                                 onClick = { viewModel.setShadeAllowOnLockScreen(!prefs.shadeAllowOnLockScreen) },
                             )
                             AkCommandRow(
-                                command = "Custom HUD Status Bar (Notif Icons, Dual-SIM, Wi-Fi, Ring)",
+                                command = "Custom HUD Status Bar (Icons, Dual-SIM, Battery+WiFi Circle, Right Clock)",
                                 metaTag = if (prefs.statusBarEnabled) "ON" else "OFF",
                                 active = prefs.statusBarEnabled,
                                 onClick = { viewModel.setStatusBarEnabled(!prefs.statusBarEnabled) },

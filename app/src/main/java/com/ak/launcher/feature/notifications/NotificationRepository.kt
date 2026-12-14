@@ -74,6 +74,7 @@ data class NotificationEntryModel(
     val textLines: List<String> = emptyList(),
     val messages: List<NotificationMessageItem> = emptyList(),
     val largeIcon: ImageBitmap? = null,
+    val smallIcon: ImageBitmap? = null,
     val bigPicture: ImageBitmap? = null,
     val postTimeMs: Long,
     val isClearable: Boolean,
@@ -110,6 +111,7 @@ data class StatusBarNotificationIcon(
     val packageName: String,
     val appName: String,
     val icon: ImageBitmap?,
+    val smallIcon: ImageBitmap? = null,
     val count: Int,
 )
 
@@ -121,12 +123,15 @@ class NotificationRepository @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val iconCache = LruCache<String, ImageBitmap>(60)
+    private val smallIconCache = LruCache<String, ImageBitmap>(60)
     private val avatarBitmapCache = LruCache<String, ImageBitmap>(50)
     private val pictureBitmapCache = LruCache<String, ImageBitmap>(20)
     private val labelCache = ConcurrentHashMap<String, String>()
     private val localSnoozeJobs = ConcurrentHashMap<String, Job>()
     private val localSnoozedEntries = ConcurrentHashMap<String, SnoozedNotificationModel>()
     private var refreshJob: Job? = null
+    @Volatile
+    private var lastRebindRequestElapsedMs: Long = 0L
     @Volatile
     private var lastHistoryDigest: String = ""
     @Volatile
@@ -166,6 +171,7 @@ class NotificationRepository @Inject constructor(
                 .collect { rules ->
                     _mutedPackages.value = rules.filter { it.isHidden }.map { it.packageName }.toSet()
                     _pinnedPackages.value = rules.filter { it.isPinned }.map { it.packageName }.toSet()
+                    rebuildStatusBarIcons(_groups.value)
                 }
         }
     }
@@ -187,7 +193,19 @@ class NotificationRepository @Inject constructor(
         val enabled = checkListenerEnabledInSettings()
         _listenerAccessEnabled.value = enabled
         if (enabled) {
-            refreshFromAttachedListener()
+            if (listenerRef.get() != null) {
+                refreshFromAttachedListener()
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                val elapsed = SystemClock.elapsedRealtime()
+                if (elapsed - lastRebindRequestElapsedMs > 4_000L) {
+                    lastRebindRequestElapsedMs = elapsed
+                    runCatching {
+                        Api24Rebind.requestRebind(
+                            ComponentName(context, AkNotificationListener::class.java),
+                        )
+                    }
+                }
+            }
         } else {
             _groups.value = emptyList()
             _statusBarIcons.value = emptyList()
@@ -246,24 +264,32 @@ class NotificationRepository @Inject constructor(
                 )
 
             _groups.value = grouped
-            val mutedSet = _mutedPackages.value
-            val locallySnoozed = localSnoozedEntries.keys
-            _statusBarIcons.value = grouped
-                .filter { it.packageName !in mutedSet }
-                .mapNotNull { group ->
-                    val visibleCount = group.entries.count { it.key !in locallySnoozed }
-                    if (visibleCount <= 0) null
-                    else StatusBarNotificationIcon(
-                        packageName = group.packageName,
-                        appName = group.appName,
-                        icon = group.appIcon,
-                        count = visibleCount,
-                    )
-                }
-                .take(6)
+            rebuildStatusBarIcons(grouped)
             refreshSnoozedSnapshot()
             persistActiveHistory(entries)
         }
+    }
+
+    private fun rebuildStatusBarIcons(grouped: List<AppNotificationGroup>) {
+        val mutedSet = _mutedPackages.value
+        val locallySnoozed = localSnoozedEntries.keys
+        _statusBarIcons.value = grouped
+            .filter { it.packageName !in mutedSet }
+            .mapNotNull { group ->
+                val visible = group.entries.filter { it.key !in locallySnoozed }
+                if (visible.isEmpty()) {
+                    null
+                } else {
+                    StatusBarNotificationIcon(
+                        packageName = group.packageName,
+                        appName = group.appName,
+                        icon = group.appIcon,
+                        smallIcon = visible.firstNotNullOfOrNull { it.smallIcon },
+                        count = visible.size,
+                    )
+                }
+            }
+            .take(6)
     }
 
     private suspend fun persistActiveHistory(entries: List<NotificationEntryModel>) {
@@ -404,6 +430,7 @@ class NotificationRepository @Inject constructor(
             isSystemSnooze = false,
         )
         _locallySnoozedKeys.value = localSnoozedEntries.keys.toSet()
+        rebuildStatusBarIcons(_groups.value)
         refreshSnoozedSnapshot()
         localSnoozeJobs[entry.key] = scope.launch {
             runCatching { historyDao.markStatusByKey(entry.key, "SNOOZED", now) }
@@ -417,6 +444,7 @@ class NotificationRepository @Inject constructor(
         localSnoozeJobs.remove(key)?.cancel()
         localSnoozedEntries.remove(key)
         _locallySnoozedKeys.value = localSnoozedEntries.keys.toSet()
+        rebuildStatusBarIcons(_groups.value)
         refreshSnoozedSnapshot()
     }
 
@@ -555,7 +583,8 @@ class NotificationRepository @Inject constructor(
         val textLines = extras?.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
             ?.mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotEmpty() } }
             ?: emptyList()
-        val text = bigText.ifEmpty { body }
+        val ticker = notification.tickerText?.toString()?.trim().orEmpty()
+        val text = bigText.ifEmpty { body }.ifEmpty { ticker }
 
         val conversationTitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && extras != null) {
             Api24Extras.conversationTitle(extras)
@@ -568,7 +597,7 @@ class NotificationRepository @Inject constructor(
             emptyList()
         }
 
-        if (title.isEmpty() && text.isEmpty() && textLines.isEmpty() && messages.isEmpty()) {
+        if (title.isEmpty() && text.isEmpty() && textLines.isEmpty() && messages.isEmpty() && notification.contentIntent == null) {
             null
         } else {
             val progress = extras?.getInt(Notification.EXTRA_PROGRESS, 0) ?: 0
@@ -634,6 +663,7 @@ class NotificationRepository @Inject constructor(
 
             val cacheKey = "${sbn.key}@${sbn.postTime}"
             val largeIcon = loadLargeIcon(cacheKey, notification, extras)
+            val smallIcon = loadSmallIcon(sbn.packageName, sbn.key, notification)
             val bigPicture = loadBigPicture(cacheKey, extras)
 
             NotificationEntryModel(
@@ -647,6 +677,7 @@ class NotificationRepository @Inject constructor(
                 textLines = textLines,
                 messages = messages,
                 largeIcon = largeIcon,
+                smallIcon = smallIcon,
                 bigPicture = bigPicture,
                 postTimeMs = sbn.postTime,
                 isClearable = sbn.isClearable,
@@ -663,6 +694,31 @@ class NotificationRepository @Inject constructor(
         }
     } catch (_: Throwable) {
         null
+    }
+
+    private fun loadSmallIcon(
+        packageName: String,
+        notificationKey: String,
+        notification: Notification,
+    ): ImageBitmap? {
+        @Suppress("DEPRECATION")
+        val legacyResId = notification.icon
+        val key = if (legacyResId != 0) "$packageName#$legacyResId" else "$packageName@$notificationKey"
+        smallIconCache.get(key)?.let { return it }
+        val bmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            Api23Images.smallIconBitmap(context, notification)
+        } else if (legacyResId != 0) {
+            runCatching {
+                val pkgRes = context.createPackageContext(packageName, 0).resources
+                @Suppress("DEPRECATION")
+                pkgRes.getDrawable(legacyResId)?.toBitmap(48, 48)
+            }.getOrNull()
+        } else {
+            null
+        }
+        val img = bmp?.let { scaleDownBitmap(it, maxW = 48, maxH = 48) }
+        if (img != null) smallIconCache.put(key, img)
+        return img
     }
 
     private fun loadLargeIcon(
@@ -740,9 +796,21 @@ class NotificationRepository @Inject constructor(
 
     @RequiresApi(Build.VERSION_CODES.M)
     private object Api23Images {
+        fun smallIconBitmap(context: Context, notification: Notification): Bitmap? {
+            val icon: Icon = notification.smallIcon ?: return null
+            return runCatching { icon.loadDrawable(context)?.toBitmap(48, 48) }.getOrNull()
+        }
+
         fun largeIconBitmap(context: Context, notification: Notification): Bitmap? {
             val icon: Icon = notification.getLargeIcon() ?: return null
             return runCatching { icon.loadDrawable(context)?.toBitmap(96, 96) }.getOrNull()
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.N)
+    private object Api24Rebind {
+        fun requestRebind(componentName: ComponentName) {
+            NotificationListenerService.requestRebind(componentName)
         }
     }
 

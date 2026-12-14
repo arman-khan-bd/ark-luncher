@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -118,6 +119,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -186,7 +188,7 @@ fun NotificationPanelSheet(
     isLockScreenMode: Boolean = false,
     onClose: () -> Unit,
     onDragShadeVertical: ((Float) -> Unit)? = null,
-    onReleaseShadeVertical: (() -> Unit)? = null,
+    onReleaseShadeVertical: ((Float) -> Unit)? = null,
     onHapticPulse: (Boolean) -> Unit = {},
     onOpenShadeSetup: () -> Unit = {},
     onOpenLauncherSettings: () -> Unit = {},
@@ -267,29 +269,85 @@ fun NotificationPanelSheet(
     var snoozedSectionExpanded by remember { mutableStateOf(false) }
     var showRulesDrawer by remember { mutableStateOf(false) }
     var sweepDownToSystemPx by remember { mutableFloatStateOf(0f) }
+    var localSheetOffsetY by remember { mutableFloatStateOf(0f) }
 
     val listState = rememberLazyListState()
     val insetModifier = if (globalOverlayConnected) {
-        Modifier.statusBarsPadding()
+        Modifier
+            .statusBarsPadding()
+            .displayCutoutPadding()
     } else {
-        Modifier.systemBarsPadding()
+        Modifier
+            .systemBarsPadding()
+            .displayCutoutPadding()
     }
 
     val latestOnOpenSystemPanel by rememberUpdatedState(onOpenSystemPanel)
     val latestOnHapticPulse by rememberUpdatedState(onHapticPulse)
+    val latestOnClose by rememberUpdatedState(onClose)
+    val latestOnDragShadeVertical by rememberUpdatedState(onDragShadeVertical)
+    val latestOnReleaseShadeVertical by rememberUpdatedState(onReleaseShadeVertical)
+
+    fun handlePanelVerticalDrag(deltaY: Float) {
+        val ext = latestOnDragShadeVertical
+        if (ext != null) {
+            ext(deltaY)
+        } else {
+            localSheetOffsetY = (localSheetOffsetY + deltaY).coerceAtMost(0f)
+        }
+    }
+
+    fun handlePanelVerticalRelease(velocityY: Float) {
+        val extRelease = latestOnReleaseShadeVertical
+        if (extRelease != null) {
+            extRelease(velocityY)
+        } else {
+            val shouldHide = velocityY < -380f || -localSheetOffsetY > 90f
+            localSheetOffsetY = 0f
+            if (shouldHide) {
+                latestOnClose()
+            }
+        }
+    }
 
     val sweepDownNestedScroll = remember(listState) {
         object : NestedScrollConnection {
+            private var overlayPullUpActive = false
+            private var overlayPullUpPx = 0f
+
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (overlayPullUpActive && source == NestedScrollSource.UserInput && available.y > 0f) {
+                    val returnStep = minOf(available.y, overlayPullUpPx)
+                    if (returnStep > 0f) {
+                        overlayPullUpPx -= returnStep
+                        handlePanelVerticalDrag(returnStep)
+                        if (overlayPullUpPx <= 1f) {
+                            overlayPullUpActive = false
+                            overlayPullUpPx = 0f
+                        }
+                        return Offset(0f, returnStep)
+                    }
+                }
+                return Offset.Zero
+            }
+
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
                 val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-                if (source == NestedScrollSource.UserInput && atTop && available.y > 0f) {
+                if (source == NestedScrollSource.UserInput && atTop && available.y > 0f && !overlayPullUpActive) {
                     sweepDownToSystemPx = (sweepDownToSystemPx + available.y).coerceIn(0f, 160f)
                 } else if (sweepDownToSystemPx > 0f && available.y < 0f) {
                     sweepDownToSystemPx = (sweepDownToSystemPx + available.y).coerceAtLeast(0f)
+                }
+
+                if (source == NestedScrollSource.UserInput && !listState.canScrollForward && available.y < 0f) {
+                    overlayPullUpActive = true
+                    overlayPullUpPx = (overlayPullUpPx - available.y).coerceAtLeast(0f)
+                    handlePanelVerticalDrag(available.y)
+                    return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
@@ -300,8 +358,33 @@ fun NotificationPanelSheet(
                     sweepDownToSystemPx = 0f
                     latestOnHapticPulse(false)
                     latestOnOpenSystemPanel()
-                } else {
-                    sweepDownToSystemPx = 0f
+                    overlayPullUpActive = false
+                    overlayPullUpPx = 0f
+                    return Velocity.Zero
+                }
+                sweepDownToSystemPx = 0f
+
+                if (overlayPullUpActive) {
+                    val pulledDist = overlayPullUpPx
+                    overlayPullUpActive = false
+                    overlayPullUpPx = 0f
+                    if (pulledDist > 0f || available.y < -300f) {
+                        handlePanelVerticalRelease(available.y)
+                    }
+                } else if (GlobalShadeDragMath.shouldQuickFlingDismissFromFeed(
+                        atBottomEdge = !listState.canScrollForward,
+                        unconsumedVelocityY = available.y,
+                        draggedUpDistancePx = 0f,
+                    )
+                ) {
+                    latestOnHapticPulse(false)
+                    if (latestOnReleaseShadeVertical != null) {
+                        latestOnDragShadeVertical?.invoke(-40f)
+                        latestOnReleaseShadeVertical?.invoke(available.y.coerceAtMost(-900f))
+                    } else {
+                        localSheetOffsetY = 0f
+                        latestOnClose()
+                    }
                 }
                 return Velocity.Zero
             }
@@ -491,87 +574,161 @@ fun NotificationPanelSheet(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(AkColors.Background.copy(alpha = panelBgAlpha))
-            .then(insetModifier)
-            .imePadding()
-            .padding(horizontal = 12.dp, vertical = if (isLandscape) 6.dp else 10.dp),
-        verticalArrangement = Arrangement.spacedBy(if (isLandscape) 5.dp else 8.dp),
+            .then(insetModifier),
     ) {
-        // Title bar: "System log" (sweeping down here immediately hands off to Android System Panel)
-        Box(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .pointerInput(Unit) {
-                    var dragY = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { dragY = 0f },
-                        onVerticalDrag = { _, dy ->
-                            dragY += dy
-                            if (dragY > 10f) {
-                                sweepDownToSystemPx = dragY.coerceIn(0f, 160f)
-                            }
-                            if (dragY > 72f) {
-                                dragY = -999f
-                                sweepDownToSystemPx = 0f
-                                latestOnHapticPulse(false)
-                                latestOnOpenSystemPanel()
-                            }
-                        },
-                        onDragEnd = { sweepDownToSystemPx = 0f },
-                        onDragCancel = { sweepDownToSystemPx = 0f },
-                    )
-                },
+                .fillMaxSize()
+                .offset { IntOffset(0, localSheetOffsetY.roundToInt()) }
+                .background(AkColors.Background.copy(alpha = panelBgAlpha))
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = if (isLandscape) 6.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 5.dp else 8.dp),
         ) {
-            AkWindowTitleBar(
-                title = "System log",
-                statusTag = when {
-                    isLockScreenMode -> "${summary.totalCount} SEALED"
-                    listenerAccessEnabled -> "${summary.totalCount} ACTIVE"
-                    else -> "ACCESS OFF"
-                },
-                active = true,
-                trailingActionIcon = Icons.Outlined.Close,
-                onTrailingAction = {
-                    onHapticPulse(false)
-                    onClose()
-                },
-            )
-        }
-
-        if (sweepDownToSystemPx > 14f) {
-            Row(
+            // Title bar: "System log" (sweep down -> OS system panel; sweep up -> hide panel on top)
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(0.8.dp, tokens.accentColor, NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp))
-                    .background(AkColors.NavyTranslucent)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (sweepDownToSystemPx >= 80f) {
-                        "RELEASE TO OPEN ANDROID SYSTEM PANEL"
-                    } else {
-                        "↓ SWEEP DOWN FOR SYSTEM PANEL"
+                    .pointerInput(Unit) {
+                        var dragY = 0f
+                        var mode = 0
+                        var cumTrackY = 0f
+                        val tracker = VelocityTracker()
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                dragY = 0f
+                                mode = 0
+                                cumTrackY = 0f
+                                tracker.resetTracking()
+                            },
+                            onVerticalDrag = { change, dy ->
+                                change.consume()
+                                dragY += dy
+                                if (mode == 0) {
+                                    when {
+                                        dragY < -8f -> mode = -1
+                                        dragY > 10f -> mode = 1
+                                    }
+                                }
+                                when (mode) {
+                                    -1 -> {
+                                        cumTrackY += dy
+                                        tracker.addPosition(change.uptimeMillis, Offset(0f, cumTrackY))
+                                        handlePanelVerticalDrag(dy)
+                                    }
+                                    1 -> {
+                                        sweepDownToSystemPx = dragY.coerceIn(0f, 160f)
+                                        if (dragY > 72f) {
+                                            dragY = -999f
+                                            mode = 2
+                                            sweepDownToSystemPx = 0f
+                                            latestOnHapticPulse(false)
+                                            latestOnOpenSystemPanel()
+                                        }
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                sweepDownToSystemPx = 0f
+                                if (mode == -1) {
+                                    val velY = tracker.calculateVelocity().y
+                                    handlePanelVerticalRelease(velY)
+                                }
+                                mode = 0
+                            },
+                            onDragCancel = {
+                                sweepDownToSystemPx = 0f
+                                if (mode == -1) {
+                                    handlePanelVerticalRelease(0f)
+                                }
+                                mode = 0
+                            },
+                        )
                     },
-                    style = styles.consoleCaption.copy(fontSize = 9.sp),
-                    color = tokens.accentColor,
-                )
-                LinearProgressIndicator(
-                    progress = { (sweepDownToSystemPx / 90f).coerceIn(0f, 1f) },
-                    color = tokens.accentColor,
-                    trackColor = AkColors.Line,
-                    modifier = Modifier.width(64.dp).height(3.dp),
+            ) {
+                AkWindowTitleBar(
+                    title = "System log",
+                    statusTag = when {
+                        isLockScreenMode -> "${summary.totalCount} SEALED"
+                        listenerAccessEnabled -> "${summary.totalCount} ACTIVE"
+                        else -> "ACCESS OFF"
+                    },
+                    active = true,
+                    trailingActionIcon = Icons.Outlined.Close,
+                    onTrailingAction = {
+                        onHapticPulse(false)
+                        onClose()
+                    },
                 )
             }
-        }
 
-        if (!isLandscape) {
-            RenderHeaderAndQuickActions()
-        }
+            if (sweepDownToSystemPx > 14f) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(0.8.dp, tokens.accentColor, NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp))
+                        .background(AkColors.NavyTranslucent)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (sweepDownToSystemPx >= 80f) {
+                            "RELEASE TO OPEN ANDROID SYSTEM PANEL"
+                        } else {
+                            "↓ SWEEP DOWN FOR SYSTEM PANEL"
+                        },
+                        style = styles.consoleCaption.copy(fontSize = 9.sp),
+                        color = tokens.accentColor,
+                    )
+                    LinearProgressIndicator(
+                        progress = { (sweepDownToSystemPx / 90f).coerceIn(0f, 1f) },
+                        color = tokens.accentColor,
+                        trackColor = AkColors.Line,
+                        modifier = Modifier.width(64.dp).height(3.dp),
+                    )
+                }
+            }
+
+            if (!isLandscape) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .pointerInput(Unit) {
+                            var cumTrackY = 0f
+                            val tracker = VelocityTracker()
+                            detectVerticalDragGestures(
+                                onDragStart = {
+                                    cumTrackY = 0f
+                                    tracker.resetTracking()
+                                },
+                                onVerticalDrag = { change, dy ->
+                                    cumTrackY += dy
+                                    if (cumTrackY < 0f || dy < 0f) {
+                                        change.consume()
+                                        tracker.addPosition(change.uptimeMillis, Offset(0f, cumTrackY))
+                                        handlePanelVerticalDrag(dy)
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (cumTrackY < 0f) {
+                                        handlePanelVerticalRelease(tracker.calculateVelocity().y)
+                                    }
+                                },
+                                onDragCancel = {
+                                    if (cumTrackY < 0f) {
+                                        handlePanelVerticalRelease(0f)
+                                    }
+                                },
+                            )
+                        },
+                ) {
+                    RenderHeaderAndQuickActions()
+                }
+            }
 
         // Scrollable Unified Quick Settings + System Sliders + Media + Notification Feed
         LazyColumn(
@@ -1196,29 +1353,35 @@ fun NotificationPanelSheet(
             RenderActionBarBlock()
         }
 
-        // Swipe-up handle to close System log smoothly following finger
+        // Swipe-up handle to close System log smoothly following finger & quick upward fling
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .pointerInput(onDragShadeVertical, onReleaseShadeVertical) {
                     var dragY = 0f
+                    val tracker = VelocityTracker()
                     detectVerticalDragGestures(
-                        onDragStart = { dragY = 0f },
+                        onDragStart = {
+                            dragY = 0f
+                            tracker.resetTracking()
+                        },
                         onVerticalDrag = { change, dragAmount ->
                             change.consume()
-                            if (onDragShadeVertical != null) {
-                                onDragShadeVertical(dragAmount)
-                            } else {
-                                dragY += dragAmount
-                                if (dragY < -55f) onClose()
-                            }
+                            dragY += dragAmount
+                            tracker.addPosition(change.uptimeMillis, Offset(0f, dragY))
+                            handlePanelVerticalDrag(dragAmount)
                         },
-                        onDragEnd = { onReleaseShadeVertical?.invoke() },
-                        onDragCancel = { onReleaseShadeVertical?.invoke() },
+                        onDragEnd = {
+                            val velY = tracker.calculateVelocity().y
+                            handlePanelVerticalRelease(velY)
+                        },
+                        onDragCancel = {
+                            handlePanelVerticalRelease(0f)
+                        },
                     )
                 }
                 .clickable(onClick = onClose)
-                .padding(vertical = if (isLandscape) 5.dp else 8.dp),
+                .padding(vertical = if (isLandscape) 6.dp else 9.dp),
             contentAlignment = Alignment.Center,
         ) {
             Box(
@@ -1227,6 +1390,7 @@ fun NotificationPanelSheet(
                     .height(3.dp)
                     .background(AkColors.Line),
             )
+        }
         }
     }
 }
@@ -1991,10 +2155,13 @@ private fun ShadeHudHeaderDeck(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                CircularBatteryGauge(
+                CombinedBatteryWifiCircleGauge(
                     percent = telemetry.batteryPercent,
                     isCharging = telemetry.isCharging,
+                    wifiConnected = telemetry.wifiConnected,
+                    wifiSignalLevel = telemetry.wifiSignalLevel,
                     accentColor = accentColor,
+                    gaugeSizeDp = 28.dp,
                 )
                 Column(horizontalAlignment = Alignment.Start) {
                     Text(

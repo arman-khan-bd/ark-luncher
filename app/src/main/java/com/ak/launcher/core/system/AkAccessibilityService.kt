@@ -6,6 +6,9 @@ import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import com.ak.launcher.feature.notifications.overlay.GlobalShadeOverlayHost
 import java.lang.ref.WeakReference
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Minimal optional accessibility service used for:
@@ -43,6 +46,7 @@ class AkAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         shadeOverlayHost?.destroy()
         shadeOverlayHost = null
+        setGlobalStatusBarShowing(false)
         if (instanceRef.get() === this) {
             instanceRef.clear()
         }
@@ -53,11 +57,29 @@ class AkAccessibilityService : AccessibilityService() {
         @Volatile
         private var instanceRef: WeakReference<AkAccessibilityService> = WeakReference(null)
 
+        @Volatile
+        var isLauncherInForeground: Boolean = false
+            private set
+
+        private val _globalStatusBarShowing = MutableStateFlow(false)
+        val globalStatusBarShowingFlow: StateFlow<Boolean> = _globalStatusBarShowing.asStateFlow()
+
         fun isConnected(): Boolean = instanceRef.get() != null
 
         fun isGlobalOverlaySupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
 
         fun isGlobalOverlayReady(): Boolean = isConnected() && isGlobalOverlaySupported()
+
+        fun isGlobalStatusBarShowing(): Boolean = _globalStatusBarShowing.value && isConnected()
+
+        internal fun setGlobalStatusBarShowing(showing: Boolean) {
+            _globalStatusBarShowing.value = showing
+        }
+
+        fun onLauncherForegroundChanged(inForeground: Boolean) {
+            isLauncherInForeground = inForeground
+            instanceRef.get()?.shadeOverlayHost?.onLauncherForegroundChanged(inForeground)
+        }
 
         fun ensureOverlayTriggerAttached() {
             instanceRef.get()?.shadeOverlayHost?.ensureTriggerAttached()

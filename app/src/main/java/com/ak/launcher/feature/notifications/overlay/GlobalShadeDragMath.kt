@@ -152,6 +152,15 @@ object GlobalShadeDragMath {
         return -currentTranslationY >= panelHeightPx * DISMISS_DISTANCE_FRACTION
     }
 
+    fun shouldQuickFlingDismissFromFeed(
+        atBottomEdge: Boolean,
+        unconsumedVelocityY: Float,
+        draggedUpDistancePx: Float,
+    ): Boolean {
+        if (draggedUpDistancePx >= 40f && unconsumedVelocityY <= -280f) return true
+        return atBottomEdge && unconsumedVelocityY <= -650f
+    }
+
     fun panelBackgroundAlpha(transparencyPercent: Int): Float {
         val clean = transparencyPercent.coerceIn(0, 55)
         return (1f - (clean / 100f)).coerceIn(0.45f, 0.98f)

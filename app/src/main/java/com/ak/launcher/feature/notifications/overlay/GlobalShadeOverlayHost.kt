@@ -151,6 +151,8 @@ class GlobalShadeOverlayHost(
     private var isStarted = false
     private var isScreenInteractive = true
     private var isFullscreenImmersive = false
+    private var measuredTopBarInsetPx = 0
+    private val activeStatusBarHeightDp = MutableStateFlow(28)
     private var triggerSlopMultiplier = 1.0f
     private var attachRetryCount = 0
     private var attachRetryRunnable: Runnable? = null
@@ -160,6 +162,7 @@ class GlobalShadeOverlayHost(
         if (!isSupportedOnDevice() || isStarted) return
         isStarted = true
         registerSystemEventReceiver()
+        notificationRepository.refreshAccessStatus()
         hostScope.launch {
             preferencesManager.preferencesFlow.collectLatest { prefs ->
                 val prev = currentPrefs.value
@@ -205,8 +208,24 @@ class GlobalShadeOverlayHost(
         mainHandler.post {
             if (isDestroyed) return@post
             val isLandscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+            if (!isLandscape && isFullscreenImmersive) {
+                isFullscreenImmersive = false
+            }
             updateTriggerGeometry(explicitLandscape = isLandscape)
+            syncTriggerStatusBarVisibility()
             resizeOpenPanelForOrientation(isLandscape)
+        }
+    }
+
+    fun onLauncherForegroundChanged(inForeground: Boolean) {
+        if (!isSupportedOnDevice() || isDestroyed) return
+        mainHandler.post {
+            if (isDestroyed) return@post
+            if (inForeground && isFullscreenImmersive) {
+                isFullscreenImmersive = false
+            }
+            updateTriggerGeometry()
+            syncTriggerStatusBarVisibility()
         }
     }
 
@@ -307,24 +326,25 @@ class GlobalShadeOverlayHost(
     ): ShadeTriggerGeometry {
         val density = serviceContext.resources.displayMetrics.density
         val requestedPx = (prefs.shadeTriggerHeightDp * density).roundToInt()
+        val effectiveBarPx = readStatusBarHeightPx()
+        activeStatusBarHeightDp.value = (effectiveBarPx / density).roundToInt().coerceIn(24, 48)
         val (screenW, _) = resolveScreenSizePx()
         return GlobalShadeDragMath.computeTriggerGeometry(
             screenWidthPx = screenW,
             requestedHeightPx = requestedPx,
-            statusBarHeightPx = readStatusBarHeightPx(),
+            statusBarHeightPx = effectiveBarPx,
             density = density,
             isLandscape = isLandscape,
             isFullscreenImmersive = isFullscreenImmersive,
             compactInFullscreen = prefs.shadeCompactInFullscreen,
-            fullWidthCustomStatusBar = prefs.statusBarEnabled && prefs.hideSystemStatusBar,
+            fullWidthCustomStatusBar = prefs.statusBarEnabled,
         )
     }
 
     private fun shouldShowCustomStatusBarOverlay(prefs: LauncherPreferences = currentPrefs.value): Boolean {
-        return prefs.statusBarEnabled &&
-            prefs.hideSystemStatusBar &&
-            !isFullscreenImmersive &&
-            isScreenInteractive
+        if (!prefs.statusBarEnabled) return false
+        if (prefs.shadeCompactInFullscreen && isFullscreenImmersive) return false
+        return isScreenInteractive
     }
 
     private fun startTriggerTelemetryIfNeeded() {
@@ -342,9 +362,11 @@ class GlobalShadeOverlayHost(
     }
 
     private fun syncTriggerStatusBarVisibility() {
-        val show = shouldShowCustomStatusBarOverlay()
+        val show = shouldShowCustomStatusBarOverlay() && triggerView != null
         triggerComposeView?.visibility = if (show) View.VISIBLE else View.GONE
+        AkAccessibilityService.setGlobalStatusBarShowing(show)
         if (show) {
+            notificationRepository.refreshAccessStatus()
             startTriggerTelemetryIfNeeded()
         } else {
             triggerTelemetryJob?.cancel()
@@ -458,17 +480,16 @@ class GlobalShadeOverlayHost(
                 val icons by notificationRepository.statusBarIcons.collectAsStateWithLifecycle()
                 val rawGroups by notificationRepository.groups.collectAsStateWithLifecycle()
                 val muted by notificationRepository.mutedPackages.collectAsStateWithLifecycle()
+                val barHeightInt by activeStatusBarHeightDp.collectAsStateWithLifecycle()
                 val totalNotifs = rawGroups.filter { it.packageName !in muted }.sumOf { it.entries.size }
                 val effectivePrefs = p.copy(accentPreset = p.shadeAccentPreset ?: p.accentPreset)
-                val barHeightDp = (readStatusBarHeightPx() / serviceContext.resources.displayMetrics.density)
-                    .coerceIn(22f, 44f).dp
                 AkLauncherTheme(preferences = effectivePrefs) {
                     AkCustomStatusBar(
                         telemetry = t,
                         notificationIcons = icons,
                         totalNotificationCount = totalNotifs,
                         showNotificationIcons = p.statusBarShowNotifIcons,
-                        heightDp = barHeightDp,
+                        heightDp = barHeightInt.dp,
                         opaqueCover = true,
                     )
                 }
@@ -485,7 +506,12 @@ class GlobalShadeOverlayHost(
 
         trigger.contentDescription = "ak luncher status bar pull-down trigger"
         trigger.setOnApplyWindowInsetsListener { v, insets ->
-            val hidden = isStatusBarHidden(insets)
+            val measuredTop = readMaxTopCutoutOrStatusInset(insets)
+            if (measuredTop > 0 && measuredTop != measuredTopBarInsetPx) {
+                measuredTopBarInsetPx = measuredTop
+                mainHandler.post { updateTriggerGeometry() }
+            }
+            val hidden = shouldCompactForExternalLandscapeFullscreen(insets)
             if (hidden != isFullscreenImmersive) {
                 isFullscreenImmersive = hidden
                 mainHandler.post {
@@ -509,6 +535,7 @@ class GlobalShadeOverlayHost(
                         triggerLifecycleOwner = null
                         triggerComposeView = null
                         triggerView = null
+                        AkAccessibilityService.setGlobalStatusBarShowing(false)
                     }
                 }
             },
@@ -522,7 +549,7 @@ class GlobalShadeOverlayHost(
             attachRetryCount = 0
             attachRetryRunnable?.let { mainHandler.removeCallbacks(it) }
             attachRetryRunnable = null
-            startTriggerTelemetryIfNeeded()
+            syncTriggerStatusBarVisibility()
             true
         }.getOrDefault(false)
 
@@ -551,12 +578,24 @@ class GlobalShadeOverlayHost(
         mainHandler.postDelayed(runnable, delayMs)
     }
 
-    private fun isStatusBarHidden(insets: WindowInsets): Boolean {
+    private fun shouldCompactForExternalLandscapeFullscreen(insets: WindowInsets): Boolean {
+        if (AkAccessibilityService.isLauncherInForeground) return false
+        if (!isLandscapeNow()) return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return Api30Insets.isStatusBarHidden(insets)
+            return Api30Insets.isFullSystemBarsHidden(insets)
         }
-        @Suppress("DEPRECATION")
-        return insets.systemWindowInsetTop == 0
+        return false
+    }
+
+    private fun readMaxTopCutoutOrStatusInset(insets: WindowInsets): Int {
+        var top = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            top = maxOf(top, Api28CutoutSupport.safeInsetTop(insets))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            top = maxOf(top, Api30Insets.ignoringVisibilityStatusTop(insets))
+        }
+        return top
     }
 
     private fun updateTriggerGeometry(explicitLandscape: Boolean = isLandscapeNow()) {
@@ -577,6 +616,7 @@ class GlobalShadeOverlayHost(
         attachRetryRunnable = null
         triggerTelemetryJob?.cancel()
         triggerTelemetryJob = null
+        AkAccessibilityService.setGlobalStatusBarShowing(false)
         val wm = windowManager ?: return
         val view = triggerView ?: return
         triggerView = null
@@ -590,7 +630,7 @@ class GlobalShadeOverlayHost(
         val density = serviceContext.resources.displayMetrics.density
         val resId = serviceContext.resources.getIdentifier("status_bar_height", "dimen", "android")
         val statusBarPx = if (resId > 0) serviceContext.resources.getDimensionPixelSize(resId) else 0
-        return if (statusBarPx > 0) statusBarPx else (24f * density).roundToInt()
+        return maxOf(statusBarPx, measuredTopBarInsetPx, (24f * density).roundToInt())
     }
 
     private fun resolveScreenSizePx(): Pair<Int, Int> {
@@ -794,17 +834,34 @@ class GlobalShadeOverlayHost(
                         isLockScreenMode = isLocked,
                         onClose = ::dismissAnimated,
                         onDragShadeVertical = { deltaY ->
-                            val currentY = sheetWrapper?.translationY ?: 0f
-                            val nextY = GlobalShadeDragMath.computeSwipeUpTranslationY(
-                                deltaYFromOpen = currentY + deltaY,
-                                panelHeightPx = panelHeightPx,
-                            )
+                            val wrapper = sheetWrapper ?: return@NotificationPanelSheet
+                            val anchor = root.activeDragAnchorRawY
+                            val nextY = if (anchor != null) {
+                                GlobalShadeDragMath.computeSwipeUpTranslationY(
+                                    deltaYFromOpen = root.activeDragStartTranslationY + (root.lastRawY - anchor),
+                                    panelHeightPx = panelHeightPx,
+                                )
+                            } else {
+                                root.activeDragAnchorRawY = root.lastRawY
+                                root.activeDragStartTranslationY = wrapper.translationY
+                                GlobalShadeDragMath.computeSwipeUpTranslationY(
+                                    deltaYFromOpen = wrapper.translationY + deltaY,
+                                    panelHeightPx = panelHeightPx,
+                                )
+                            }
                             applyPanelTranslation(nextY)
                         },
-                        onReleaseShadeVertical = {
+                        onReleaseShadeVertical = { velocityY ->
+                            root.activeDragAnchorRawY = null
                             val currentY = sheetWrapper?.translationY ?: 0f
-                            if (GlobalShadeDragMath.shouldDismissAfterSwipeUp(currentY, panelHeightPx)) {
-                                dismissAnimated()
+                            val effectiveVel = minOf(velocityY, root.currentScreenVelocityY)
+                            if (GlobalShadeDragMath.shouldDismissAfterSwipeUp(
+                                    currentTranslationY = currentY,
+                                    panelHeightPx = panelHeightPx,
+                                    velocityYPxPerSec = effectiveVel,
+                                )
+                            ) {
+                                dismissAnimated(fast = effectiveVel < -600f)
                             } else {
                                 animateSheetTo(0f, dismissOnEnd = false, interactiveWhenOpen = true)
                             }
@@ -1123,13 +1180,14 @@ class GlobalShadeOverlayHost(
         targetTranslationY: Float,
         dismissOnEnd: Boolean,
         interactiveWhenOpen: Boolean,
+        durationMs: Long? = null,
     ) {
         val wrapper = sheetWrapper ?: return
         val token = ++animationToken
         activeAnimator?.cancel()
         val startY = wrapper.translationY
         val animator = ValueAnimator.ofFloat(startY, targetTranslationY).apply {
-            duration = if (dismissOnEnd) 170L else 190L
+            duration = durationMs ?: if (dismissOnEnd) 170L else 190L
             interpolator = if (dismissOnEnd) AccelerateInterpolator() else DecelerateInterpolator()
             addUpdateListener { anim ->
                 if (token == animationToken) {
@@ -1173,6 +1231,10 @@ class GlobalShadeOverlayHost(
     }
 
     private fun dismissAnimated() {
+        dismissAnimated(fast = false)
+    }
+
+    private fun dismissAnimated(fast: Boolean) {
         if (panelRoot == null) return
         if (isDismissing) {
             // Second Back/tap immediately clears any stuck closing animation
@@ -1184,6 +1246,7 @@ class GlobalShadeOverlayHost(
             targetTranslationY = -panelHeightPx,
             dismissOnEnd = true,
             interactiveWhenOpen = false,
+            durationMs = if (fast) 115L else 165L,
         )
     }
 
@@ -1232,10 +1295,43 @@ class GlobalShadeOverlayHost(
         private val onBackPressed: () -> Unit,
     ) : FrameLayout(context) {
         private var backCallback: Any? = null
+        private var rawVelocityTracker: VelocityTracker? = null
+
+        var lastRawY: Float = 0f
+            private set
+        var currentScreenVelocityY: Float = 0f
+            private set
+        var activeDragAnchorRawY: Float? = null
+        var activeDragStartTranslationY: Float = 0f
 
         init {
             isFocusable = true
             isFocusableInTouchMode = true
+        }
+
+        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    lastRawY = ev.rawY
+                    currentScreenVelocityY = 0f
+                    activeDragAnchorRawY = null
+                    rawVelocityTracker?.recycle()
+                    rawVelocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    lastRawY = ev.rawY
+                    rawVelocityTracker?.addMovement(ev)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    lastRawY = ev.rawY
+                    rawVelocityTracker?.addMovement(ev)
+                    rawVelocityTracker?.computeCurrentVelocity(1000)
+                    currentScreenVelocityY = rawVelocityTracker?.yVelocity ?: 0f
+                    rawVelocityTracker?.recycle()
+                    rawVelocityTracker = null
+                }
+            }
+            return super.dispatchTouchEvent(ev)
         }
 
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -1256,6 +1352,8 @@ class GlobalShadeOverlayHost(
         }
 
         override fun onDetachedFromWindow() {
+            rawVelocityTracker?.recycle()
+            rawVelocityTracker = null
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Api33BackSupport.unregister(this, backCallback)
                 backCallback = null
@@ -1278,6 +1376,8 @@ class GlobalShadeOverlayHost(
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                x = 0
+                y = 0
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     Api28CutoutSupport.allowShortEdges(this)
                 }
@@ -1319,6 +1419,10 @@ class GlobalShadeOverlayHost(
             params.layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
+
+        fun safeInsetTop(insets: WindowInsets): Int {
+            return runCatching { insets.displayCutout?.safeInsetTop ?: 0 }.getOrDefault(0)
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -1331,8 +1435,15 @@ class GlobalShadeOverlayHost(
 
     @RequiresApi(Build.VERSION_CODES.R)
     private object Api30Insets {
-        fun isStatusBarHidden(insets: WindowInsets): Boolean {
-            return !insets.isVisible(WindowInsets.Type.statusBars())
+        fun isFullSystemBarsHidden(insets: WindowInsets): Boolean {
+            return !insets.isVisible(WindowInsets.Type.statusBars()) &&
+                !insets.isVisible(WindowInsets.Type.navigationBars())
+        }
+
+        fun ignoringVisibilityStatusTop(insets: WindowInsets): Int {
+            return runCatching {
+                insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+            }.getOrDefault(0)
         }
     }
 
