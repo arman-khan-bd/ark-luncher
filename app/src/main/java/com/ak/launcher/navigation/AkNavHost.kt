@@ -36,6 +36,19 @@ fun AkNavHost(
 ) {
     val navController = rememberNavController()
 
+    fun navigateOnce(route: String) {
+        if (navController.currentDestination?.route == route) return
+        navController.navigate(route) {
+            launchSingleTop = true
+        }
+    }
+
+    fun safePopFrom(expectedRoute: String) {
+        if (navController.currentDestination?.route == expectedRoute) {
+            navController.popBackStack()
+        }
+    }
+
     LaunchedEffect(navigateHomeForShadeSignal) {
         if (navigateHomeForShadeSignal > 0 && navController.currentDestination?.route != AkRoute.Home.route) {
             navController.popBackStack(AkRoute.Home.route, inclusive = false)
@@ -44,9 +57,7 @@ fun AkNavHost(
 
     LaunchedEffect(pendingRoute) {
         if (!pendingRoute.isNullOrBlank()) {
-            navController.navigate(pendingRoute) {
-                launchSingleTop = true
-            }
+            navigateOnce(pendingRoute)
             onPendingRouteConsumed()
         }
     }
@@ -63,13 +74,13 @@ fun AkNavHost(
                 HomeScreen(
                     themeMode = themeMode,
                     openShadeSignal = openShadeSignal,
-                    onOpenAppMenu = { navController.navigate(AkRoute.AppMenu.route) },
-                    onOpenWidgets = { navController.navigate(AkRoute.Widgets.route) },
-                    onOpenContacts = { navController.navigate(AkRoute.Contacts.route) },
-                    onOpenSettings = { navController.navigate(AkRoute.Settings.route) },
-                    onOpenDesignPreview = { navController.navigate(AkRoute.DesignPreview.route) },
-                    onOpenKeyboardSetup = { navController.navigate(AkRoute.KeyboardSetup.route) },
-                    onOpenShadeSetup = { navController.navigate(AkRoute.ShadeSetup.route) },
+                    onOpenAppMenu = { navigateOnce(AkRoute.AppMenu.route) },
+                    onOpenWidgets = { navigateOnce(AkRoute.Widgets.route) },
+                    onOpenContacts = { navigateOnce(AkRoute.Contacts.route) },
+                    onOpenSettings = { navigateOnce(AkRoute.Settings.route) },
+                    onOpenDesignPreview = { navigateOnce(AkRoute.DesignPreview.route) },
+                    onOpenKeyboardSetup = { navigateOnce(AkRoute.KeyboardSetup.route) },
+                    onOpenShadeSetup = { navigateOnce(AkRoute.ShadeSetup.route) },
                 )
             }
             composable(
@@ -79,28 +90,28 @@ fun AkNavHost(
                 popEnterTransition = { slideInVertically { it } + fadeIn() },
                 popExitTransition = { slideOutVertically { it } + fadeOut() },
             ) {
-                AppMenuScreen(onBack = { navController.popBackStack() })
+                AppMenuScreen(onBack = { safePopFrom(AkRoute.AppMenu.route) })
             }
             composable(AkRoute.Widgets.route) {
-                WidgetsScreen(onBack = { navController.popBackStack() })
+                WidgetsScreen(onBack = { safePopFrom(AkRoute.Widgets.route) })
             }
             composable(AkRoute.Contacts.route) {
-                ContactsScreen(onBack = { navController.popBackStack() })
+                ContactsScreen(onBack = { safePopFrom(AkRoute.Contacts.route) })
             }
             composable(AkRoute.Settings.route) {
                 AdvancedSettingsScreen(
-                    onBack = { navController.popBackStack() },
-                    onOpenShadeSetup = { navController.navigate(AkRoute.ShadeSetup.route) },
+                    onBack = { safePopFrom(AkRoute.Settings.route) },
+                    onOpenShadeSetup = { navigateOnce(AkRoute.ShadeSetup.route) },
                 )
             }
             composable(AkRoute.ShadeSetup.route) {
-                SystemShadeSetupScreen(onBack = { navController.popBackStack() })
+                SystemShadeSetupScreen(onBack = { safePopFrom(AkRoute.ShadeSetup.route) })
             }
             composable(AkRoute.DesignPreview.route) {
-                DesignSystemPreviewScreen(onBack = { navController.popBackStack() })
+                DesignSystemPreviewScreen(onBack = { safePopFrom(AkRoute.DesignPreview.route) })
             }
             composable(AkRoute.KeyboardSetup.route) {
-                KeyboardSetupScreen(onBack = { navController.popBackStack() })
+                KeyboardSetupScreen(onBack = { safePopFrom(AkRoute.KeyboardSetup.route) })
             }
         }
     }

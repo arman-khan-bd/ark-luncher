@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.content.Context
+import android.os.SystemClock
 import com.ak.launcher.core.database.dao.CommandMacroDao
 import com.ak.launcher.core.database.dao.CustomCommandDao
 import com.ak.launcher.core.database.dao.HomeWidgetDao
@@ -146,6 +147,8 @@ class HomeViewModel @Inject constructor(
     private var historyCursor = -1
     private var lineIdCounter = 1L
     private var pendingCallTarget: String? = null
+    private var lastNavigationSentMs = 0L
+    private var lastNavigationEventSent: HomeNavigationEvent? = null
 
     private val consoleLog = MutableStateFlow(
         listOf(
@@ -173,11 +176,11 @@ class HomeViewModel @Inject constructor(
 
     private val commandHost = object : CommandHostAdapter {
         override fun openAppMenu() {
-            _navigationEvents.trySend(HomeNavigationEvent.OpenAppMenu)
+            sendNavigationDebounced(HomeNavigationEvent.OpenAppMenu)
         }
 
         override fun openWidgets() {
-            _navigationEvents.trySend(HomeNavigationEvent.OpenWidgets)
+            sendNavigationDebounced(HomeNavigationEvent.OpenWidgets)
         }
 
         override fun openNotificationShade() {
@@ -779,12 +782,22 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    private fun sendNavigationDebounced(event: HomeNavigationEvent) {
+        val now = SystemClock.elapsedRealtime()
+        if (lastNavigationEventSent == event && now - lastNavigationSentMs < 420L) {
+            return
+        }
+        lastNavigationEventSent = event
+        lastNavigationSentMs = now
+        _navigationEvents.trySend(event)
+    }
+
     fun triggerGesture(action: GestureAction) {
         when (action) {
             GestureAction.NONE -> Unit
             GestureAction.SYSTEM_LOG -> openSystemLogPanel()
-            GestureAction.APP_MENU -> _navigationEvents.trySend(HomeNavigationEvent.OpenAppMenu)
-            GestureAction.WIDGETS -> _navigationEvents.trySend(HomeNavigationEvent.OpenWidgets)
+            GestureAction.APP_MENU -> sendNavigationDebounced(HomeNavigationEvent.OpenAppMenu)
+            GestureAction.WIDGETS -> sendNavigationDebounced(HomeNavigationEvent.OpenWidgets)
             GestureAction.UNIVERSAL_SEARCH -> openUniversalSearch()
             GestureAction.TORCH -> runCommand("torch")
             GestureAction.LOCK_SCREEN -> runCommand("lock")

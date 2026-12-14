@@ -213,23 +213,42 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .pointerInput(uiState.swipeDownAction, uiState.swipeLeftAction, uiState.swipeRightAction) {
                             var dragY = 0f
+                            var triggered = false
                             detectVerticalDragGestures(
-                                onDragStart = { dragY = 0f },
+                                onDragStart = {
+                                    dragY = 0f
+                                    triggered = false
+                                },
                                 onVerticalDrag = { _, dragAmount ->
+                                    if (triggered) return@detectVerticalDragGestures
                                     dragY += dragAmount
-                                    if (dragY > 60f) viewModel.triggerGesture(uiState.swipeDownAction)
+                                    if (dragY > 60f) {
+                                        triggered = true
+                                        viewModel.triggerGesture(uiState.swipeDownAction)
+                                    }
                                 },
                             )
                         }
                         .pointerInput(uiState.swipeLeftAction, uiState.swipeRightAction) {
                             var dragX = 0f
+                            var triggered = false
                             detectHorizontalDragGestures(
-                                onDragStart = { dragX = 0f },
+                                onDragStart = {
+                                    dragX = 0f
+                                    triggered = false
+                                },
                                 onHorizontalDrag = { _, dragAmount ->
+                                    if (triggered) return@detectHorizontalDragGestures
                                     dragX += dragAmount
                                     when {
-                                        dragX < -85f -> viewModel.triggerGesture(uiState.swipeLeftAction)
-                                        dragX > 85f -> viewModel.triggerGesture(uiState.swipeRightAction)
+                                        dragX < -85f -> {
+                                            triggered = true
+                                            viewModel.triggerGesture(uiState.swipeLeftAction)
+                                        }
+                                        dragX > 85f -> {
+                                            triggered = true
+                                            viewModel.triggerGesture(uiState.swipeRightAction)
+                                        }
                                     }
                                 },
                             )
@@ -346,11 +365,17 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .pointerInput(uiState.swipeDownAction) {
                         var dragY = 0f
+                        var triggered = false
                         detectVerticalDragGestures(
-                            onDragStart = { dragY = 0f },
+                            onDragStart = {
+                                dragY = 0f
+                                triggered = false
+                            },
                             onVerticalDrag = { _, dragAmount ->
+                                if (triggered) return@detectVerticalDragGestures
                                 dragY += dragAmount
                                 if (dragY > 85f && dragController.draggingTile == null) {
+                                    triggered = true
                                     viewModel.triggerGesture(uiState.swipeDownAction)
                                 }
                             },
@@ -418,11 +443,17 @@ fun HomeScreen(
                 modifier = Modifier
                     .pointerInput(uiState.swipeUpAction) {
                         var dragY = 0f
+                        var triggered = false
                         detectVerticalDragGestures(
-                            onDragStart = { dragY = 0f },
+                            onDragStart = {
+                                dragY = 0f
+                                triggered = false
+                            },
                             onVerticalDrag = { _, dragAmount ->
+                                if (triggered) return@detectVerticalDragGestures
                                 dragY += dragAmount
                                 if (dragY < -70f && dragController.draggingTile == null) {
+                                    triggered = true
                                     viewModel.triggerGesture(uiState.swipeUpAction)
                                 }
                             },
@@ -430,14 +461,25 @@ fun HomeScreen(
                     }
                     .pointerInput(uiState.swipeLeftAction, uiState.swipeRightAction) {
                         var dragX = 0f
+                        var triggered = false
                         detectHorizontalDragGestures(
-                            onDragStart = { dragX = 0f },
+                            onDragStart = {
+                                dragX = 0f
+                                triggered = false
+                            },
                             onHorizontalDrag = { _, dragAmount ->
+                                if (triggered) return@detectHorizontalDragGestures
                                 dragX += dragAmount
                                 if (dragController.draggingTile == null) {
                                     when {
-                                        dragX < -85f -> viewModel.triggerGesture(uiState.swipeLeftAction)
-                                        dragX > 85f -> viewModel.triggerGesture(uiState.swipeRightAction)
+                                        dragX < -85f -> {
+                                            triggered = true
+                                            viewModel.triggerGesture(uiState.swipeLeftAction)
+                                        }
+                                        dragX > 85f -> {
+                                            triggered = true
+                                            viewModel.triggerGesture(uiState.swipeRightAction)
+                                        }
                                     }
                                 }
                             },
@@ -500,11 +542,17 @@ fun HomeScreen(
                                 .fillMaxWidth()
                                 .pointerInput(Unit) {
                                     var dragDelta = 0f
+                                    var triggered = false
                                     detectVerticalDragGestures(
-                                        onDragStart = { dragDelta = 0f },
+                                        onDragStart = {
+                                            dragDelta = 0f
+                                            triggered = false
+                                        },
                                         onVerticalDrag = { _, dragAmount ->
+                                            if (triggered) return@detectVerticalDragGestures
                                             dragDelta += dragAmount
                                             if (dragDelta > 48f) {
+                                                triggered = true
                                                 viewModel.setKeyboardVisible(false)
                                             }
                                         },
@@ -542,11 +590,17 @@ fun HomeScreen(
                             .border(0.9.dp, AkColors.Line, pillShape)
                             .pointerInput(Unit) {
                                 var dragDelta = 0f
+                                var triggered = false
                                 detectVerticalDragGestures(
-                                    onDragStart = { dragDelta = 0f },
+                                    onDragStart = {
+                                        dragDelta = 0f
+                                        triggered = false
+                                    },
                                     onVerticalDrag = { _, dragAmount ->
+                                        if (triggered) return@detectVerticalDragGestures
                                         dragDelta += dragAmount
                                         if (dragDelta < -36f) {
+                                            triggered = true
                                             viewModel.setKeyboardVisible(true)
                                         }
                                     },

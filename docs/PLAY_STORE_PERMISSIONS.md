@@ -31,6 +31,7 @@ Use this reference when completing Google Play Console's **App Content** declara
 | `READ_CALENDAR` | Upcoming 7-day events in the Calendar widget. Requested only when user taps `GRANT` on the widget. | Widget shows optional grant button; launcher works fully. |
 | `PACKAGE_USAGE_STATS` | Daily foreground usage in App Usage Gauge widget. | Falls back to local on-device launch count in Room. |
 | `BIND_NOTIFICATION_LISTENER_SERVICE` | Pull-down `System log` notification panel & active media title in Music Controls widget. | Quick control tiles, sliders, and media key buttons continue working. |
+| `QUERY_ALL_PACKAGES` / `REQUEST_DELETE_PACKAGES` | Home app enumeration, search, and launching Android's system uninstall dialog when user taps Uninstall. | System apps cannot be removed; user apps confirm via OS dialog. |
 | `WRITE_SETTINGS` / `ACCESS_NOTIFICATION_POLICY` | System-wide brightness, auto-rotate, and Do Not Disturb toggles inside `System log`. | Window-level brightness and launcher controls continue working. |
 | `SYSTEM_ALERT_WINDOW` / `FOREGROUND_SERVICE_SPECIAL_USE` | Optional 1-tap Display Over Other Apps overlay (`AkStatusOverlayService`) to show the custom HUD bar & shade across other apps when Accessibility overlay is off. | Custom status bar & System Log continue working inside `ak luncher`. |
 | `READ_PHONE_STATE` | Optional Dual-SIM slot detection, active mobile-data SIM highlight, and per-SIM signal bars in the HUD status bar & shade header. | Falls back gracefully to single-carrier state without SIM slot breakdown. |

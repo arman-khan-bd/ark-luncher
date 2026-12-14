@@ -227,16 +227,7 @@ class DeviceActionController @Inject constructor(
     }
 
     fun requestUninstall(packageName: String): Boolean {
-        val intent = Intent(
-            Intent.ACTION_DELETE,
-            Uri.fromParts("package", packageName, null),
-        ).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        return runCatching {
-            context.startActivity(intent)
-            true
-        }.getOrDefault(false)
+        return PackageUninstallLauncher.launch(context, packageName)
     }
 
     fun hasContactsPermission(): Boolean {

@@ -8,6 +8,9 @@
     <!-- Required for an Android Home launcher to enumerate launchable apps -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
+    <!-- Required on Android 9+ (API 28+) to trigger the system uninstall prompt -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+
     <!-- Normal permission to observe real network transport state and Wi-Fi signal strength -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -79,6 +82,10 @@
         </intent>
         <!-- Optional Shizuku manager visibility on Android 11+ -->
         <package android:name="moe.shizuku.privileged.api" />
+        <intent>
+            <action android:name="android.intent.action.DELETE" />
+            <data android:scheme="package" />
+        </intent>
     </queries>
 
     <application

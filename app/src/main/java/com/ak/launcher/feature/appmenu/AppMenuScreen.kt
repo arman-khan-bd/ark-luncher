@@ -165,11 +165,19 @@ fun AppMenuScreen(
             Box(
                 modifier = Modifier.pointerInput(Unit) {
                     var dragY = 0f
+                    var triggered = false
                     detectVerticalDragGestures(
-                        onDragStart = { dragY = 0f },
+                        onDragStart = {
+                            dragY = 0f
+                            triggered = false
+                        },
                         onVerticalDrag = { _, dragAmount ->
+                            if (triggered) return@detectVerticalDragGestures
                             dragY += dragAmount
-                            if (dragY > 85f) onBack()
+                            if (dragY > 85f) {
+                                triggered = true
+                                onBack()
+                            }
                         },
                     )
                 },
