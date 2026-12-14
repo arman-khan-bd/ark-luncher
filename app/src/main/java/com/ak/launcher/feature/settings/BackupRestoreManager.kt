@@ -253,6 +253,10 @@ class BackupRestoreManager @Inject constructor(
         put("notificationPanelShowSliders", p.notificationPanelShowSliders)
         put("globalShadeOverlayEnabled", p.globalShadeOverlayEnabled)
         put("shadeTriggerHeightDp", p.shadeTriggerHeightDp)
+        put("shadeTransparencyPercent", p.shadeTransparencyPercent)
+        put("shadeAccentPreset", p.shadeAccentPreset?.name ?: "")
+        put("shadeQsColumns", p.shadeQsColumns)
+        put("shadeVibrationEnabled", p.shadeVibrationEnabled)
         put("qsTileOrderSerialized", p.qsTileOrderSerialized)
     }
 
@@ -280,7 +284,13 @@ class BackupRestoreManager @Inject constructor(
         notificationPanelEnabled = o.optBoolean("notificationPanelEnabled", true),
         notificationPanelShowSliders = o.optBoolean("notificationPanelShowSliders", true),
         globalShadeOverlayEnabled = o.optBoolean("globalShadeOverlayEnabled", true),
-        shadeTriggerHeightDp = o.optInt("shadeTriggerHeightDp", 28).coerceIn(18, 48),
+        shadeTriggerHeightDp = o.optInt("shadeTriggerHeightDp", 28).coerceIn(16, 56),
+        shadeTransparencyPercent = o.optInt("shadeTransparencyPercent", 6).coerceIn(0, 55),
+        shadeAccentPreset = o.optString("shadeAccentPreset", "").takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { enumValueOf<AccentPreset>(raw) }.getOrNull()
+        },
+        shadeQsColumns = o.optInt("shadeQsColumns", 4).coerceIn(3, 5),
+        shadeVibrationEnabled = o.optBoolean("shadeVibrationEnabled", true),
         qsTileOrderSerialized = o.optString("qsTileOrderSerialized", ""),
     )
 

@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -627,66 +629,83 @@ fun HomeScreen(
             enter = slideInVertically { -it } + fadeIn(),
             exit = slideOutVertically { -it } + fadeOut(),
         ) {
-            NotificationPanelSheet(
-                telemetry = uiState.telemetry,
-                listenerAccessEnabled = uiState.notificationAccessEnabled,
-                groups = uiState.notificationGroups,
-                silentGroups = uiState.silentNotificationGroups,
-                snoozedEntries = uiState.snoozedNotificationEntries,
-                historyEntries = uiState.notificationHistoryEntries,
-                appRules = uiState.notificationAppRules,
-                filterTab = uiState.notificationFilterTab,
-                mutedPackages = uiState.mutedNotificationPackages,
-                summary = uiState.notificationSummary,
-                torchEnabled = uiState.torchEnabled,
-                controlsSnapshot = uiState.systemControls,
-                activeQsTiles = uiState.activeQsTiles,
-                mediaState = uiState.panelMediaState,
-                showSliders = uiState.notificationPanelShowSliders,
-                globalOverlayConnected = uiState.globalShadeConnected,
-                onClose = viewModel::closeSystemLogPanel,
-                onOpenShadeSetup = viewModel::openShadeSetup,
-                onOpenSystemPanel = viewModel::openPanelSystemNotificationShade,
-                onQsTileTap = viewModel::onQsTileTap,
-                onQsTileLongPress = viewModel::onQsTileLongPress,
-                onMoveQsTile = viewModel::moveQsTile,
-                onAddQsTile = viewModel::addQsTile,
-                onRemoveQsTile = viewModel::removeQsTile,
-                onResetQsTiles = viewModel::resetQsTiles,
-                onRequestOrOpenShizuku = viewModel::requestOrOpenShizuku,
-                onToggleAutoBrightness = viewModel::togglePanelAutoBrightness,
-                onOpenSystemSettings = viewModel::openPanelSystemSettings,
-                onOpenSystemQsShade = viewModel::openPanelSystemQsShade,
-                onBrightnessChange = viewModel::setPanelBrightness,
-                onBrightnessLongPress = viewModel::openBrightnessSettings,
-                onGrantWriteSettings = viewModel::openWriteSettingsPermission,
-                onVolumeChange = viewModel::setPanelVolume,
-                onVolumeLongPress = viewModel::openVolumeSettings,
-                onRingVolumeChange = viewModel::setPanelRingVolume,
-                onNotificationVolumeChange = viewModel::setPanelNotificationVolume,
-                onAlarmVolumeChange = viewModel::setPanelAlarmVolume,
-                onMediaPrev = viewModel::panelMediaPrevious,
-                onMediaPlayPause = viewModel::panelMediaPlayPause,
-                onMediaNext = viewModel::panelMediaNext,
-                onSelectFilterTab = viewModel::setNotificationFilterTab,
-                onTogglePinPackage = viewModel::togglePinNotificationPackage,
-                onToggleHidePackage = viewModel::toggleHideNotificationPackage,
-                onToggleMutePackage = viewModel::toggleMuteNotificationPackage,
-                onClearMutedPackages = viewModel::clearMutedNotificationPackages,
-                onDeleteAppRule = viewModel::deleteNotificationAppRule,
-                onSnoozeNotification = viewModel::snoozeNotification,
-                onReleaseLocalSnooze = viewModel::releaseLocalSnooze,
-                onCopyHistoryItem = viewModel::copyNotificationHistoryItem,
-                onClearHistory = viewModel::clearNotificationHistory,
-                onOpenAppNotificationSettings = viewModel::openAppNotificationSettings,
-                onTriggerNotificationAction = viewModel::triggerNotificationAction,
-                onCopyNotificationText = viewModel::copyNotificationText,
-                onOpenListenerSettings = viewModel::openNotificationListenerSettings,
-                onOpenNotification = viewModel::openNotification,
-                onDismissNotification = viewModel::dismissNotification,
-                onClearAll = viewModel::clearAllNotifications,
-                onInlineReply = viewModel::sendInlineReply,
-            )
+            val baseTokens = LocalAkHudTokens.current
+            val customAccent = uiState.shadeAccentPreset
+            val shadeTokens = if (customAccent != null) {
+                baseTokens.copy(accentColor = Color(customAccent.colorHex))
+            } else {
+                baseTokens
+            }
+            CompositionLocalProvider(LocalAkHudTokens provides shadeTokens) {
+                NotificationPanelSheet(
+                    telemetry = uiState.telemetry,
+                    listenerAccessEnabled = uiState.notificationAccessEnabled,
+                    groups = uiState.notificationGroups,
+                    silentGroups = uiState.silentNotificationGroups,
+                    snoozedEntries = uiState.snoozedNotificationEntries,
+                    historyEntries = uiState.notificationHistoryEntries,
+                    appRules = uiState.notificationAppRules,
+                    filterTab = uiState.notificationFilterTab,
+                    mutedPackages = uiState.mutedNotificationPackages,
+                    summary = uiState.notificationSummary,
+                    torchEnabled = uiState.torchEnabled,
+                    controlsSnapshot = uiState.systemControls,
+                    activeQsTiles = uiState.activeQsTiles,
+                    qsColumns = uiState.shadeQsColumns,
+                    shadeTransparencyPercent = uiState.shadeTransparencyPercent,
+                    mediaState = uiState.panelMediaState,
+                    showSliders = uiState.notificationPanelShowSliders,
+                    globalOverlayConnected = uiState.globalShadeConnected,
+                    onClose = viewModel::closeSystemLogPanel,
+                    onHapticPulse = viewModel::pulseShadeHaptic,
+                    onOpenShadeSetup = viewModel::openShadeSetup,
+                    onOpenSystemPanel = viewModel::openPanelSystemNotificationShade,
+                    onHeaderClockClick = viewModel::openHeaderClock,
+                    onHeaderDateClick = viewModel::openHeaderDate,
+                    onHeaderBatteryClick = viewModel::openHeaderBattery,
+                    onQsTileTap = viewModel::onQsTileTap,
+                    onQsTileLongPress = viewModel::onQsTileLongPress,
+                    onMoveQsTile = viewModel::moveQsTile,
+                    onAddQsTile = viewModel::addQsTile,
+                    onRemoveQsTile = viewModel::removeQsTile,
+                    onResetQsTiles = viewModel::resetQsTiles,
+                    onRequestOrOpenShizuku = viewModel::requestOrOpenShizuku,
+                    onToggleAutoBrightness = viewModel::togglePanelAutoBrightness,
+                    onOpenSystemSettings = viewModel::openPanelSystemSettings,
+                    onOpenSystemQsShade = viewModel::openPanelSystemQsShade,
+                    onBrightnessChange = viewModel::setPanelBrightness,
+                    onBrightnessLongPress = viewModel::openBrightnessSettings,
+                    onGrantWriteSettings = viewModel::openWriteSettingsPermission,
+                    onVolumeChange = viewModel::setPanelVolume,
+                    onVolumeLongPress = viewModel::openVolumeSettings,
+                    onRingVolumeChange = viewModel::setPanelRingVolume,
+                    onNotificationVolumeChange = viewModel::setPanelNotificationVolume,
+                    onAlarmVolumeChange = viewModel::setPanelAlarmVolume,
+                    onMediaPrev = viewModel::panelMediaPrevious,
+                    onMediaPlayPause = viewModel::panelMediaPlayPause,
+                    onMediaNext = viewModel::panelMediaNext,
+                    onMediaSeekTo = viewModel::panelMediaSeekTo,
+                    onMediaOpenApp = viewModel::panelMediaOpenApp,
+                    onSelectFilterTab = viewModel::setNotificationFilterTab,
+                    onTogglePinPackage = viewModel::togglePinNotificationPackage,
+                    onToggleHidePackage = viewModel::toggleHideNotificationPackage,
+                    onToggleMutePackage = viewModel::toggleMuteNotificationPackage,
+                    onClearMutedPackages = viewModel::clearMutedNotificationPackages,
+                    onDeleteAppRule = viewModel::deleteNotificationAppRule,
+                    onSnoozeNotification = viewModel::snoozeNotification,
+                    onReleaseLocalSnooze = viewModel::releaseLocalSnooze,
+                    onCopyHistoryItem = viewModel::copyNotificationHistoryItem,
+                    onClearHistory = viewModel::clearNotificationHistory,
+                    onOpenAppNotificationSettings = viewModel::openAppNotificationSettings,
+                    onTriggerNotificationAction = viewModel::triggerNotificationAction,
+                    onCopyNotificationText = viewModel::copyNotificationText,
+                    onOpenListenerSettings = viewModel::openNotificationListenerSettings,
+                    onOpenNotification = viewModel::openNotification,
+                    onDismissNotification = viewModel::dismissNotification,
+                    onClearAll = viewModel::clearAllNotifications,
+                    onInlineReply = viewModel::sendInlineReply,
+                )
+            }
         }
 
         // Skippable boot animation on cold launch

@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ak.launcher.core.datastore.LauncherPreferences
 import com.ak.launcher.core.datastore.PreferencesManager
+import com.ak.launcher.core.model.AccentPreset
 import com.ak.launcher.core.system.AkAccessibilityService
 import com.ak.launcher.core.system.DeviceActionController
 import com.ak.launcher.feature.notifications.NotificationRepository
@@ -89,6 +90,22 @@ class SystemShadeSetupViewModel @Inject constructor(
 
     fun setTriggerHeightDp(dp: Int) {
         viewModelScope.launch { preferencesManager.setShadeTriggerHeightDp(dp) }
+    }
+
+    fun setShadeTransparencyPercent(percent: Int) {
+        viewModelScope.launch { preferencesManager.setShadeTransparencyPercent(percent) }
+    }
+
+    fun setShadeAccentPreset(preset: AccentPreset?) {
+        viewModelScope.launch { preferencesManager.setShadeAccentPreset(preset) }
+    }
+
+    fun setShadeQsColumns(columns: Int) {
+        viewModelScope.launch { preferencesManager.setShadeQsColumns(columns) }
+    }
+
+    fun setShadeVibrationEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesManager.setShadeVibrationEnabled(enabled) }
     }
 
     fun previewGlobalPanel(): Boolean {

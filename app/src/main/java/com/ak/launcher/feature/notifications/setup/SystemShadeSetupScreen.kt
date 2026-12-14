@@ -5,14 +5,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -26,12 +29,17 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -44,7 +52,9 @@ import com.ak.launcher.core.designsystem.NotchedCornerShape
 import com.ak.launcher.core.designsystem.components.AkCommandRow
 import com.ak.launcher.core.designsystem.components.AkFramedPanel
 import com.ak.launcher.core.designsystem.components.AkWindowTitleBar
+import com.ak.launcher.core.model.AccentPreset
 import com.ak.launcher.feature.notifications.ShizukuStatus
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -133,15 +143,25 @@ fun SystemShadeSetupScreen(
                         onClick = { viewModel.setGlobalShadeOverlayEnabled(!prefs.globalShadeOverlayEnabled) },
                     )
                     Text(
-                        text = "TRIGGER STRIP HEIGHT",
+                        text = "TRIGGER STRIP HEIGHT (${prefs.shadeTriggerHeightDp}dp)",
                         style = styles.consoleCaption,
                         color = AkColors.SoftCyan,
+                    )
+                    Slider(
+                        value = prefs.shadeTriggerHeightDp.toFloat(),
+                        onValueChange = { viewModel.setTriggerHeightDp(it.roundToInt()) },
+                        valueRange = 16f..56f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = AkColors.Cyan,
+                            activeTrackColor = AkColors.Cyan,
+                            inactiveTrackColor = AkColors.Line,
+                        ),
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        listOf(20 to "SLIM (20dp)", 28 to "NORMAL (28dp)", 38 to "TALL (38dp)").forEach { (dp, label) ->
+                        listOf(20 to "SLIM 20dp", 28 to "NORMAL 28dp", 38 to "TALL 38dp", 48 to "WIDE 48dp").forEach { (dp, label) ->
                             val selected = prefs.shadeTriggerHeightDp == dp
                             val shape = NotchedCornerShape(6.dp, 0.dp, 6.dp, 0.dp)
                             Text(
@@ -157,6 +177,89 @@ fun SystemShadeSetupScreen(
                             )
                         }
                     }
+
+                    Text(
+                        text = "PANEL TRANSPARENCY (${prefs.shadeTransparencyPercent}%)",
+                        style = styles.consoleCaption,
+                        color = AkColors.SoftCyan,
+                    )
+                    Slider(
+                        value = prefs.shadeTransparencyPercent.toFloat(),
+                        onValueChange = { viewModel.setShadeTransparencyPercent(it.roundToInt()) },
+                        valueRange = 0f..55f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = AkColors.Cyan,
+                            activeTrackColor = AkColors.Cyan,
+                            inactiveTrackColor = AkColors.Line,
+                        ),
+                    )
+
+                    Text(
+                        text = "PANEL ACCENT",
+                        style = styles.consoleCaption,
+                        color = AkColors.SoftCyan,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        (listOf<AccentPreset?>(null) + AccentPreset.entries).forEach { preset ->
+                            val selected = prefs.shadeAccentPreset == preset
+                            val chipColor = Color(preset?.colorHex ?: prefs.accentPreset.colorHex)
+                            val shape = NotchedCornerShape(6.dp, 0.dp, 6.dp, 0.dp)
+                            Row(
+                                modifier = Modifier
+                                    .clip(shape)
+                                    .background(if (selected) AkColors.NavyTranslucent else AkColors.PanelTranslucent, shape)
+                                    .border(0.9.dp, if (selected) chipColor else AkColors.Line, shape)
+                                    .clickable { viewModel.setShadeAccentPreset(preset) }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Box(modifier = Modifier.size(8.dp).background(chipColor))
+                                Text(
+                                    text = preset?.label ?: "Theme Sync",
+                                    style = styles.consoleCaption,
+                                    color = if (selected) chipColor else AkColors.Text,
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "QUICK SETTINGS COLUMNS (${prefs.shadeQsColumns} COL)",
+                        style = styles.consoleCaption,
+                        color = AkColors.SoftCyan,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(3, 4, 5).forEach { cols ->
+                            val selected = prefs.shadeQsColumns == cols
+                            val shape = NotchedCornerShape(6.dp, 0.dp, 6.dp, 0.dp)
+                            Text(
+                                text = "$cols COL",
+                                style = styles.consoleCaption,
+                                color = if (selected) AkColors.Cyan else AkColors.Text,
+                                modifier = Modifier
+                                    .clip(shape)
+                                    .background(if (selected) AkColors.NavyTranslucent else AkColors.PanelTranslucent, shape)
+                                    .border(0.9.dp, if (selected) AkColors.Cyan else AkColors.Line, shape)
+                                    .clickable { viewModel.setShadeQsColumns(cols) }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+
+                    AkCommandRow(
+                        command = "Shade vibration & haptic feedback",
+                        metaTag = if (prefs.shadeVibrationEnabled) "ON" else "OFF",
+                        leadingIcon = Icons.Outlined.Vibration,
+                        active = prefs.shadeVibrationEnabled,
+                        onClick = { viewModel.setShadeVibrationEnabled(!prefs.shadeVibrationEnabled) },
+                    )
                     if (perms.accessibilityConnected) {
                         AkCommandRow(
                             command = "Test Global Overlay Panel Now",

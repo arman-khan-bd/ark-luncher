@@ -14,6 +14,7 @@ import android.net.wifi.WifiManager
 import android.nfc.NfcAdapter
 import android.os.Build
 import android.os.PowerManager
+import android.provider.AlarmClock
 import android.provider.Settings
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
@@ -551,6 +552,32 @@ class SystemPanelController @Inject constructor(
 
     fun openSystemSettings() {
         startSettingsWithFallback(Intent(Settings.ACTION_SETTINGS), Intent(Settings.ACTION_SETTINGS))
+    }
+
+    fun openClockAlarms() {
+        startSettingsWithFallback(
+            Intent(AlarmClock.ACTION_SHOW_ALARMS),
+            Intent(Settings.ACTION_DATE_SETTINGS),
+        )
+    }
+
+    fun openCalendarApp() {
+        val calendarIntent = runCatching {
+            Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)
+        }.getOrElse {
+            Intent(Settings.ACTION_DATE_SETTINGS)
+        }
+        startSettingsWithFallback(calendarIntent, Intent(Settings.ACTION_DATE_SETTINGS))
+    }
+
+    fun openBatteryUsage() {
+        val primary = Intent(Intent.ACTION_POWER_USAGE_SUMMARY)
+        val fallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+            Api22Controls.batterySaverSettingsIntent()
+        } else {
+            Intent(Settings.ACTION_SETTINGS)
+        }
+        startSettingsWithFallback(primary, fallback)
     }
 
     fun openSystemQuickSettingsShade(): Boolean {

@@ -187,6 +187,11 @@ class SettingsViewModel @Inject constructor(
     fun setNotificationPanelEnabled(enabled: Boolean) = launch { preferencesManager.setNotificationPanelEnabled(enabled) }
     fun setNotificationPanelShowSliders(show: Boolean) = launch { preferencesManager.setNotificationPanelShowSliders(show) }
     fun setGlobalShadeOverlayEnabled(enabled: Boolean) = launch { preferencesManager.setGlobalShadeOverlayEnabled(enabled) }
+    fun setShadeTriggerHeightDp(dp: Int) = launch { preferencesManager.setShadeTriggerHeightDp(dp) }
+    fun setShadeTransparencyPercent(percent: Int) = launch { preferencesManager.setShadeTransparencyPercent(percent) }
+    fun setShadeAccentPreset(preset: AccentPreset?) = launch { preferencesManager.setShadeAccentPreset(preset) }
+    fun setShadeQsColumns(columns: Int) = launch { preferencesManager.setShadeQsColumns(columns) }
+    fun setShadeVibrationEnabled(enabled: Boolean) = launch { preferencesManager.setShadeVibrationEnabled(enabled) }
 
     fun addCustomCommand(trigger: String, targetCommand: String) {
         val cleanTrigger = trigger.trim().lowercase(Locale.US)

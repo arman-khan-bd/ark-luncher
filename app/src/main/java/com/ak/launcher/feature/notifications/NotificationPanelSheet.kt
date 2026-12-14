@@ -1,6 +1,7 @@
 package com.ak.launcher.feature.notifications
 
 import android.app.Activity
+import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -41,10 +42,13 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AirplanemodeActive
 import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.BatteryChargingFull
+import androidx.compose.material.icons.outlined.BatteryFull
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Brightness6
 import androidx.compose.material.icons.outlined.BrightnessAuto
+import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DarkMode
@@ -68,6 +72,7 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material.icons.outlined.Settings
@@ -78,16 +83,20 @@ import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material.icons.outlined.WifiTethering
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,6 +104,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -102,6 +113,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -109,6 +121,7 @@ import androidx.compose.ui.unit.sp
 import com.ak.launcher.core.database.entity.AppNotificationRuleEntity
 import com.ak.launcher.core.database.entity.NotificationHistoryEntity
 import com.ak.launcher.core.designsystem.AkColors
+import com.ak.launcher.core.designsystem.LocalAkHudTokens
 import com.ak.launcher.core.designsystem.LocalAkTextStyles
 import com.ak.launcher.core.designsystem.NotchedCornerShape
 import com.ak.launcher.core.designsystem.akActiveGlow
@@ -117,10 +130,14 @@ import com.ak.launcher.core.designsystem.components.AkFramedPanel
 import com.ak.launcher.core.designsystem.components.AkSearchBox
 import com.ak.launcher.core.designsystem.components.AkWindowTitleBar
 import com.ak.launcher.core.system.DeviceTelemetry
+import com.ak.launcher.feature.notifications.overlay.GlobalShadeDragMath
 import com.ak.launcher.feature.widgets.data.MediaControlState
+import com.ak.launcher.feature.widgets.data.MediaPlaybackMath
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlin.math.roundToInt
 
 /**
@@ -145,14 +162,20 @@ fun NotificationPanelSheet(
     torchEnabled: Boolean,
     controlsSnapshot: SystemControlsSnapshot,
     activeQsTiles: List<QsTileId> = QsTileSpecRegistry.DEFAULT_ACTIVE_TILES,
+    qsColumns: Int = 4,
+    shadeTransparencyPercent: Int = 6,
     mediaState: MediaControlState,
     showSliders: Boolean = true,
     globalOverlayConnected: Boolean = false,
     onClose: () -> Unit,
     onDragShadeVertical: ((Float) -> Unit)? = null,
     onReleaseShadeVertical: (() -> Unit)? = null,
+    onHapticPulse: (Boolean) -> Unit = {},
     onOpenShadeSetup: () -> Unit = {},
     onOpenSystemPanel: () -> Unit = {},
+    onHeaderClockClick: () -> Unit = {},
+    onHeaderDateClick: () -> Unit = {},
+    onHeaderBatteryClick: () -> Unit = {},
     onQsTileTap: (QsTileId) -> Unit,
     onQsTileLongPress: (QsTileId) -> Unit,
     onMoveQsTile: (QsTileId, Int) -> Unit = { _, _ -> },
@@ -174,6 +197,8 @@ fun NotificationPanelSheet(
     onMediaPrev: () -> Unit,
     onMediaPlayPause: () -> Unit,
     onMediaNext: () -> Unit,
+    onMediaSeekTo: (Long) -> Unit = {},
+    onMediaOpenApp: () -> Unit = {},
     onSelectFilterTab: (NotificationFilterTab) -> Unit,
     onTogglePinPackage: (String, String) -> Unit = { _, _ -> },
     onToggleHidePackage: (String, String) -> Unit = { _, _ -> },
@@ -197,7 +222,10 @@ fun NotificationPanelSheet(
     val context = LocalContext.current
     val activity = context as? Activity
     val styles = LocalAkTextStyles.current
+    val tokens = LocalAkHudTokens.current
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.US) }
+    val safeColumns = qsColumns.coerceIn(3, 5)
+    val panelBgAlpha = GlobalShadeDragMath.panelBackgroundAlpha(shadeTransparencyPercent)
 
     var qsExpanded by remember { mutableStateOf(false) }
     var qsEditMode by remember { mutableStateOf(false) }
@@ -214,7 +242,7 @@ fun NotificationPanelSheet(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(AkColors.Background.copy(alpha = 0.96f))
+            .background(AkColors.Background.copy(alpha = panelBgAlpha))
             .then(insetModifier)
             .imePadding()
             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -226,77 +254,112 @@ fun NotificationPanelSheet(
             statusTag = if (listenerAccessEnabled) "${summary.totalCount} ACTIVE" else "ACCESS OFF",
             active = true,
             trailingActionIcon = Icons.Outlined.Close,
-            onTrailingAction = onClose,
+            onTrailingAction = {
+                onHapticPulse(false)
+                onClose()
+            },
         )
 
-        // System status header strip + QS / Edit QS / OS Panel / Shade Setup shortcuts
+        // HUD Telemetry & Control Deck: Clock, Date, Battery, Network, Settings, Power
+        ShadeHudHeaderDeck(
+            telemetry = telemetry,
+            controls = controlsSnapshot,
+            showSeconds = tokens.showSecondsInClock,
+            accentColor = tokens.accentColor,
+            glowEnabled = tokens.glowEnabled,
+            onClockClick = {
+                onHapticPulse(false)
+                onHeaderClockClick()
+            },
+            onDateClick = {
+                onHapticPulse(false)
+                onHeaderDateClick()
+            },
+            onBatteryClick = {
+                onHapticPulse(false)
+                onHeaderBatteryClick()
+            },
+            onNetworkClick = {
+                onHapticPulse(false)
+                onQsTileTap(QsTileId.WIFI)
+            },
+            onNetworkLongPress = {
+                onHapticPulse(true)
+                onQsTileLongPress(QsTileId.WIFI)
+            },
+            onSettingsClick = {
+                onHapticPulse(false)
+                onOpenSystemSettings()
+            },
+            onSettingsLongPress = {
+                onHapticPulse(true)
+                onOpenShadeSetup()
+            },
+            onPowerClick = {
+                onHapticPulse(true)
+                onQsTileTap(QsTileId.POWER)
+            },
+            onPowerLongPress = {
+                onHapticPulse(true)
+                onOpenShadeSetup()
+            },
+        )
+
+        // Quick action strip: QS expand/edit, OS System Panel, OS QS, Shade Setup
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .border(0.8.dp, AkColors.LineSubtle, NotchedCornerShape(6.dp, 0.dp, 6.dp, 0.dp))
-                .background(AkColors.PanelTranslucent)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val timeStr = remember(telemetry.hour, telemetry.minute) {
-                String.format(Locale.US, "%02d:%02d", telemetry.hour, telemetry.minute)
-            }
-            Text(
-                text = "$timeStr // BAT ${telemetry.batteryPercent}%${if (telemetry.isCharging) "+" else ""} // ${telemetry.networkLabel}",
-                style = styles.consoleCaption.copy(fontSize = 10.sp),
-                color = AkColors.SoftCyan,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+            SmallHudBadge(
+                label = if (qsExpanded) "COMPACT" else "ALL QS",
+                active = qsExpanded,
+                icon = if (qsExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                onClick = {
+                    onHapticPulse(false)
+                    qsExpanded = !qsExpanded
+                    if (!qsExpanded) qsEditMode = false
+                },
             )
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SmallHudBadge(
-                    label = if (qsExpanded) "COMPACT" else "ALL QS",
-                    active = qsExpanded,
-                    icon = if (qsExpanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                    onClick = {
-                        qsExpanded = !qsExpanded
-                        if (!qsExpanded) qsEditMode = false
-                    },
-                )
-                SmallHudBadge(
-                    label = if (qsEditMode) "DONE QS" else "EDIT QS",
-                    active = qsEditMode,
-                    icon = Icons.Outlined.Edit,
-                    onClick = {
-                        qsEditMode = !qsEditMode
-                        if (qsEditMode) qsExpanded = true
-                    },
-                )
-                SmallHudBadge(
-                    label = "SYS PANEL",
-                    active = false,
-                    icon = Icons.Outlined.Notifications,
-                    onClick = onOpenSystemPanel,
-                )
-                SmallHudBadge(
-                    label = "OS QS",
-                    active = false,
-                    icon = Icons.Outlined.Tune,
-                    onClick = onOpenSystemQsShade,
-                )
-                SmallHudBadge(
-                    label = if (globalOverlayConnected) "OVERLAY ON" else "EVERY APP",
-                    active = globalOverlayConnected,
-                    icon = Icons.Outlined.Settings,
-                    onClick = onOpenShadeSetup,
-                )
-                SmallHudBadge(
-                    label = "SYS",
-                    active = false,
-                    onClick = onOpenSystemSettings,
-                )
-            }
+            SmallHudBadge(
+                label = if (qsEditMode) "DONE QS" else "EDIT QS",
+                active = qsEditMode,
+                icon = Icons.Outlined.Edit,
+                onClick = {
+                    onHapticPulse(false)
+                    qsEditMode = !qsEditMode
+                    if (qsEditMode) qsExpanded = true
+                },
+            )
+            SmallHudBadge(
+                label = "SYS PANEL",
+                active = false,
+                icon = Icons.Outlined.Notifications,
+                onClick = {
+                    onHapticPulse(false)
+                    onOpenSystemPanel()
+                },
+            )
+            SmallHudBadge(
+                label = "OS QS",
+                active = false,
+                icon = Icons.Outlined.Tune,
+                onClick = {
+                    onHapticPulse(false)
+                    onOpenSystemQsShade()
+                },
+            )
+            SmallHudBadge(
+                label = if (globalOverlayConnected) "OVERLAY ON" else "EVERY APP",
+                active = globalOverlayConnected,
+                icon = Icons.Outlined.Tune,
+                onClick = {
+                    onHapticPulse(false)
+                    onOpenShadeSetup()
+                },
+            )
         }
 
         // Scrollable Unified Quick Settings + System Sliders + Media + Notification Feed
@@ -310,17 +373,42 @@ fun NotificationPanelSheet(
                 QuickSettingsTileSection(
                     expanded = qsExpanded,
                     editMode = qsEditMode,
+                    columns = safeColumns,
                     torchEnabled = torchEnabled,
                     controls = controlsSnapshot,
                     activeTileIds = activeQsTiles,
-                    onTileTap = onQsTileTap,
-                    onTileLongPress = onQsTileLongPress,
-                    onMoveTile = onMoveQsTile,
-                    onAddTile = onAddQsTile,
-                    onRemoveTile = onRemoveQsTile,
-                    onResetTiles = onResetQsTiles,
-                    onDoneEdit = { qsEditMode = false },
-                    onRequestOrOpenShizuku = onRequestOrOpenShizuku,
+                    onTileTap = { id ->
+                        onHapticPulse(false)
+                        onQsTileTap(id)
+                    },
+                    onTileLongPress = { id ->
+                        onHapticPulse(true)
+                        onQsTileLongPress(id)
+                    },
+                    onMoveTile = { id, delta ->
+                        onHapticPulse(false)
+                        onMoveQsTile(id, delta)
+                    },
+                    onAddTile = { id ->
+                        onHapticPulse(false)
+                        onAddQsTile(id)
+                    },
+                    onRemoveTile = { id ->
+                        onHapticPulse(false)
+                        onRemoveQsTile(id)
+                    },
+                    onResetTiles = {
+                        onHapticPulse(false)
+                        onResetQsTiles()
+                    },
+                    onDoneEdit = {
+                        onHapticPulse(false)
+                        qsEditMode = false
+                    },
+                    onRequestOrOpenShizuku = {
+                        onHapticPulse(false)
+                        onRequestOrOpenShizuku()
+                    },
                 )
             }
 
@@ -345,13 +433,17 @@ fun NotificationPanelSheet(
                                 },
                                 secondaryActive = controlsSnapshot.autoBrightnessEnabled,
                                 onSecondaryTagClick = {
+                                    onHapticPulse(false)
                                     if (controlsSnapshot.canWriteSystemSettings) {
                                         onToggleAutoBrightness()
                                     } else {
                                         onGrantWriteSettings()
                                     }
                                 },
-                                onHeaderLongClick = onBrightnessLongPress,
+                                onHeaderLongClick = {
+                                    onHapticPulse(true)
+                                    onBrightnessLongPress()
+                                },
                                 onValueChange = { next ->
                                     activity?.window?.let { win ->
                                         val params = win.attributes
@@ -369,8 +461,14 @@ fun NotificationPanelSheet(
                                 trailingTag = "${(controlsSnapshot.volumeFraction * 100).roundToInt()}%",
                                 secondaryTag = if (audioMixerExpanded) "MIXER ▴" else "MIXER ▾",
                                 secondaryActive = audioMixerExpanded,
-                                onSecondaryTagClick = { audioMixerExpanded = !audioMixerExpanded },
-                                onHeaderLongClick = onVolumeLongPress,
+                                onSecondaryTagClick = {
+                                    onHapticPulse(false)
+                                    audioMixerExpanded = !audioMixerExpanded
+                                },
+                                onHeaderLongClick = {
+                                    onHapticPulse(true)
+                                    onVolumeLongPress()
+                                },
                                 onValueChange = onVolumeChange,
                             )
 
@@ -384,7 +482,10 @@ fun NotificationPanelSheet(
                                     },
                                     value = controlsSnapshot.ringVolumeFraction,
                                     trailingTag = "${(controlsSnapshot.ringVolumeFraction * 100).roundToInt()}%",
-                                    onHeaderLongClick = onVolumeLongPress,
+                                    onHeaderLongClick = {
+                                        onHapticPulse(true)
+                                        onVolumeLongPress()
+                                    },
                                     onValueChange = onRingVolumeChange,
                                 )
                                 BarSliderRow(
@@ -392,7 +493,10 @@ fun NotificationPanelSheet(
                                     icon = Icons.Outlined.Notifications,
                                     value = controlsSnapshot.notificationVolumeFraction,
                                     trailingTag = "${(controlsSnapshot.notificationVolumeFraction * 100).roundToInt()}%",
-                                    onHeaderLongClick = onVolumeLongPress,
+                                    onHeaderLongClick = {
+                                        onHapticPulse(true)
+                                        onVolumeLongPress()
+                                    },
                                     onValueChange = onNotificationVolumeChange,
                                 )
                                 BarSliderRow(
@@ -400,7 +504,10 @@ fun NotificationPanelSheet(
                                     icon = Icons.Outlined.Alarm,
                                     value = controlsSnapshot.alarmVolumeFraction,
                                     trailingTag = "${(controlsSnapshot.alarmVolumeFraction * 100).roundToInt()}%",
-                                    onHeaderLongClick = onVolumeLongPress,
+                                    onHeaderLongClick = {
+                                        onHapticPulse(true)
+                                        onVolumeLongPress()
+                                    },
                                     onValueChange = onAlarmVolumeChange,
                                 )
                             }
@@ -410,11 +517,28 @@ fun NotificationPanelSheet(
             }
 
             item(key = "media_strip") {
-                MediaTransportStrip(
+                MediaPlayerCard(
                     mediaState = mediaState,
-                    onPrev = onMediaPrev,
-                    onPlayPause = onMediaPlayPause,
-                    onNext = onMediaNext,
+                    onPrev = {
+                        onHapticPulse(false)
+                        onMediaPrev()
+                    },
+                    onPlayPause = {
+                        onHapticPulse(false)
+                        onMediaPlayPause()
+                    },
+                    onNext = {
+                        onHapticPulse(false)
+                        onMediaNext()
+                    },
+                    onSeekTo = { posMs ->
+                        onHapticPulse(false)
+                        onMediaSeekTo(posMs)
+                    },
+                    onOpenApp = {
+                        onHapticPulse(false)
+                        onMediaOpenApp()
+                    },
                 )
             }
 
@@ -1148,6 +1272,7 @@ private fun buildQsTileUiModel(
 private fun QuickSettingsTileSection(
     expanded: Boolean,
     editMode: Boolean,
+    columns: Int,
     torchEnabled: Boolean,
     controls: SystemControlsSnapshot,
     activeTileIds: List<QsTileId>,
@@ -1161,6 +1286,8 @@ private fun QuickSettingsTileSection(
     onRequestOrOpenShizuku: () -> Unit,
 ) {
     val styles = LocalAkTextStyles.current
+    val tokens = LocalAkHudTokens.current
+    val safeCols = columns.coerceIn(3, 5)
     val uiTiles = activeTileIds.map { id -> buildQsTileUiModel(id, torchEnabled, controls) }
 
     if (editMode) {
@@ -1177,9 +1304,9 @@ private fun QuickSettingsTileSection(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "CUSTOMIZE QS (${uiTiles.size}/${QsTileId.entries.size})",
+                        text = "CUSTOMIZE QS (${uiTiles.size}/${QsTileId.entries.size}) // ${safeCols}C",
                         style = styles.consoleCaption,
-                        color = AkColors.Cyan,
+                        color = tokens.accentColor,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         SmallHudBadge(
@@ -1319,7 +1446,7 @@ private fun QuickSettingsTileSection(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    uiTiles.take(5).forEach { tile ->
+                    uiTiles.take(safeCols).forEach { tile ->
                         PanelControlTile(
                             label = tile.label,
                             icon = tile.icon,
@@ -1330,6 +1457,9 @@ private fun QuickSettingsTileSection(
                             onLongClick = { onTileLongPress(tile.id) },
                             modifier = Modifier.weight(1f),
                         )
+                    }
+                    repeat((safeCols - uiTiles.take(safeCols).size).coerceAtLeast(0)) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -1360,7 +1490,7 @@ private fun QuickSettingsTileSection(
                 )
             }
 
-            uiTiles.chunked(4).forEach { rowTiles ->
+            uiTiles.chunked(safeCols).forEach { rowTiles ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1377,12 +1507,265 @@ private fun QuickSettingsTileSection(
                             modifier = Modifier.weight(1f),
                         )
                     }
-                    repeat(4 - rowTiles.size) {
+                    repeat(safeCols - rowTiles.size) {
                         Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ShadeHudHeaderDeck(
+    telemetry: DeviceTelemetry,
+    controls: SystemControlsSnapshot,
+    showSeconds: Boolean,
+    accentColor: Color,
+    glowEnabled: Boolean,
+    onClockClick: () -> Unit,
+    onDateClick: () -> Unit,
+    onBatteryClick: () -> Unit,
+    onNetworkClick: () -> Unit,
+    onNetworkLongPress: () -> Unit,
+    onSettingsClick: () -> Unit,
+    onSettingsLongPress: () -> Unit,
+    onPowerClick: () -> Unit,
+    onPowerLongPress: () -> Unit,
+) {
+    val styles = LocalAkTextStyles.current
+    val clockStr = remember(telemetry.hour, telemetry.minute, telemetry.second, showSeconds) {
+        if (showSeconds) {
+            String.format(Locale.US, "%02d:%02d:%02d", telemetry.hour, telemetry.minute, telemetry.second)
+        } else {
+            String.format(Locale.US, "%02d:%02d", telemetry.hour, telemetry.minute)
+        }
+    }
+    val dateTop = "${telemetry.dayOfWeekShort} ${telemetry.dayOfMonth}"
+    val dateBottom = telemetry.monthShort
+    val netConnected = telemetry.networkLabel != "OFFLINE" && telemetry.networkLabel != "UNAVAILABLE"
+    val netLabel = when (telemetry.networkLabel) {
+        "CELLULAR" -> "DATA"
+        "UNAVAILABLE" -> "OFF"
+        else -> telemetry.networkLabel
+    }
+    val lowBattery = telemetry.batteryPercent <= 15 && !telemetry.isCharging
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // Clock tile
+        HeaderStatusTile(
+            accentColor = accentColor,
+            glowEnabled = glowEnabled,
+            active = false,
+            modifier = Modifier
+                .weight(1.18f)
+                .height(44.dp),
+            onClick = onClockClick,
+        ) { highlighted ->
+            Icon(
+                imageVector = Icons.Outlined.Schedule,
+                contentDescription = "Clock",
+                tint = if (highlighted) accentColor else AkColors.SoftCyan,
+                modifier = Modifier.size(12.dp),
+            )
+            Text(
+                text = clockStr,
+                style = styles.menuItem.copy(
+                    fontSize = if (showSeconds) 13.sp else 16.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = if (highlighted) accentColor else AkColors.Text,
+                maxLines = 1,
+            )
+        }
+
+        // Date tile
+        HeaderStatusTile(
+            accentColor = accentColor,
+            glowEnabled = glowEnabled,
+            active = false,
+            modifier = Modifier
+                .weight(0.95f)
+                .height(44.dp),
+            onClick = onDateClick,
+        ) { highlighted ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CalendarToday,
+                    contentDescription = "Date",
+                    tint = if (highlighted) accentColor else AkColors.SoftCyan,
+                    modifier = Modifier.size(11.dp),
+                )
+                Text(
+                    text = dateTop,
+                    style = styles.consoleCaption.copy(fontSize = 10.sp),
+                    color = if (highlighted) accentColor else AkColors.Text,
+                    maxLines = 1,
+                )
+            }
+            Text(
+                text = dateBottom,
+                style = styles.consoleCaption.copy(fontSize = 9.sp),
+                color = AkColors.SoftCyan,
+                maxLines = 1,
+            )
+        }
+
+        // Battery tile
+        HeaderStatusTile(
+            accentColor = accentColor,
+            glowEnabled = glowEnabled,
+            active = telemetry.isCharging,
+            risky = lowBattery,
+            modifier = Modifier
+                .weight(0.82f)
+                .height(44.dp),
+            onClick = onBatteryClick,
+        ) { highlighted ->
+            val tint = when {
+                lowBattery -> AkColors.Red
+                highlighted -> accentColor
+                else -> AkColors.SoftCyan
+            }
+            Icon(
+                imageVector = if (telemetry.isCharging) {
+                    Icons.Outlined.BatteryChargingFull
+                } else {
+                    Icons.Outlined.BatteryFull
+                },
+                contentDescription = "Battery",
+                tint = tint,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = "${telemetry.batteryPercent}%${if (telemetry.isCharging) "+" else ""}",
+                style = styles.consoleCaption.copy(fontSize = 10.sp),
+                color = if (lowBattery) AkColors.Red else if (highlighted) accentColor else AkColors.Text,
+                maxLines = 1,
+            )
+        }
+
+        // Network tile
+        HeaderStatusTile(
+            accentColor = accentColor,
+            glowEnabled = glowEnabled,
+            active = netConnected && controls.wifiEnabled || (netConnected && !controls.airplaneModeEnabled),
+            risky = controls.airplaneModeEnabled,
+            modifier = Modifier
+                .weight(0.85f)
+                .height(44.dp),
+            onClick = onNetworkClick,
+            onLongClick = onNetworkLongPress,
+        ) { highlighted ->
+            val tint = if (controls.airplaneModeEnabled) {
+                AkColors.Red
+            } else if (highlighted) {
+                accentColor
+            } else {
+                AkColors.SoftCyan
+            }
+            Icon(
+                imageVector = if (netConnected) Icons.Outlined.Wifi else Icons.Outlined.WifiOff,
+                contentDescription = "Network",
+                tint = tint,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = netLabel,
+                style = styles.consoleCaption.copy(fontSize = 9.sp),
+                color = if (controls.airplaneModeEnabled) AkColors.Red else if (highlighted) accentColor else AkColors.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // Settings button
+        HeaderStatusTile(
+            accentColor = accentColor,
+            glowEnabled = glowEnabled,
+            active = false,
+            modifier = Modifier.size(width = 36.dp, height = 44.dp),
+            onClick = onSettingsClick,
+            onLongClick = onSettingsLongPress,
+        ) { highlighted ->
+            Icon(
+                imageVector = Icons.Outlined.Settings,
+                contentDescription = "Settings",
+                tint = if (highlighted) accentColor else AkColors.Text,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+
+        // Power button (red risky action accent)
+        HeaderStatusTile(
+            accentColor = accentColor,
+            glowEnabled = glowEnabled,
+            active = false,
+            risky = true,
+            modifier = Modifier.size(width = 36.dp, height = 44.dp),
+            onClick = onPowerClick,
+            onLongClick = onPowerLongPress,
+        ) { _ ->
+            Icon(
+                imageVector = Icons.Outlined.PowerSettingsNew,
+                contentDescription = "Power menu",
+                tint = AkColors.Red,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HeaderStatusTile(
+    accentColor: Color,
+    glowEnabled: Boolean,
+    active: Boolean,
+    risky: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable (highlighted: Boolean) -> Unit,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val highlighted = active || isPressed
+    val shape = NotchedCornerShape(topStartCut = 6.dp, bottomEndCut = 6.dp)
+    val borderTint = when {
+        risky -> AkColors.Red
+        highlighted -> accentColor
+        else -> AkColors.Line
+    }
+    Column(
+        modifier = modifier
+            .akActiveGlow(
+                active = (highlighted || risky) && glowEnabled,
+                color = if (risky) AkColors.Red else accentColor,
+                cornerCut = 6.dp,
+            )
+            .clip(shape)
+            .background(if (highlighted) AkColors.NavyTranslucent else AkColors.PanelTranslucent, shape)
+            .border(0.9.dp, borderTint, shape)
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        content(highlighted)
     }
 }
 
@@ -1399,16 +1782,21 @@ private fun PanelControlTile(
     modifier: Modifier = Modifier,
 ) {
     val styles = LocalAkTextStyles.current
+    val tokens = LocalAkHudTokens.current
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val highlighted = active || isPressed
     val shape = NotchedCornerShape(topStartCut = 7.dp, bottomEndCut = 7.dp)
-    val accentColor = if (risky) AkColors.Red else AkColors.Cyan
+    val accentColor = if (risky) AkColors.Red else tokens.accentColor
 
     Box(
         modifier = modifier
-            .akActiveGlow(active = highlighted, color = accentColor, cornerCut = 7.dp)
+            .akActiveGlow(
+                active = highlighted && tokens.glowEnabled,
+                color = accentColor,
+                cornerCut = 7.dp,
+            )
             .clip(shape)
             .background(if (highlighted) AkColors.NavyTranslucent else AkColors.PanelTranslucent, shape)
             .border(1.dp, if (highlighted) accentColor else AkColors.Line, shape)
@@ -1456,61 +1844,281 @@ private fun PanelControlTile(
 }
 
 @Composable
-private fun MediaTransportStrip(
+private fun MediaPlayerCard(
     mediaState: MediaControlState,
     onPrev: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onOpenApp: () -> Unit,
 ) {
     val styles = LocalAkTextStyles.current
-    AkFramedPanel(modifier = Modifier.fillMaxWidth(), contentPadding = 8.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
+    val tokens = LocalAkHudTokens.current
+    val accent = tokens.accentColor
+    val artShape = NotchedCornerShape(topStartCut = 8.dp, bottomEndCut = 8.dp)
+
+    AkFramedPanel(
+        modifier = Modifier.fillMaxWidth(),
+        active = mediaState.isPlaying,
+        contentPadding = 10.dp,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.MusicNote,
-                    contentDescription = "Media",
-                    tint = if (mediaState.isPlaying) AkColors.Cyan else AkColors.SoftCyan,
-                    modifier = Modifier.size(18.dp),
-                )
-                Column(modifier = Modifier.weight(1f)) {
+                // Notched Album Art Box
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .akActiveGlow(
+                            active = mediaState.isPlaying && tokens.glowEnabled,
+                            color = accent,
+                            cornerCut = 8.dp,
+                        )
+                        .clip(artShape)
+                        .background(
+                            if (mediaState.isPlaying) AkColors.NavyTranslucent else AkColors.Panel,
+                            artShape,
+                        )
+                        .border(
+                            1.dp,
+                            if (mediaState.isPlaying) accent else AkColors.Line,
+                            artShape,
+                        )
+                        .clickable(onClick = onOpenApp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val art = mediaState.albumArt
+                    if (art != null && !art.isRecycled) {
+                        Image(
+                            bitmap = art.asImageBitmap(),
+                            contentDescription = mediaState.title ?: "Album art",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(artShape),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.MusicNote,
+                            contentDescription = "Media art",
+                            tint = if (mediaState.isPlaying) accent else AkColors.SoftCyan,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+
+                // Track Title, Artist / Album, and Session Source Tag
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenApp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    val sourceLabel = when {
+                        !mediaState.appLabel.isNullOrBlank() && mediaState.isPlaying ->
+                            "${mediaState.appLabel.uppercase(Locale.US)} // PLAYING"
+                        !mediaState.appLabel.isNullOrBlank() ->
+                            mediaState.appLabel.uppercase(Locale.US)
+                        mediaState.isPlaying -> "ACTIVE AUDIO"
+                        else -> "MEDIA DECK"
+                    }
                     Text(
-                        text = mediaState.title?.takeIf { it.isNotBlank() } ?: "NO ACTIVE MEDIA",
-                        style = styles.menuItem.copy(fontSize = 13.sp),
-                        color = AkColors.Text,
+                        text = sourceLabel,
+                        style = styles.consoleCaption.copy(fontSize = 9.sp),
+                        color = if (mediaState.isPlaying) accent else AkColors.SoftCyan,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = when {
-                            !mediaState.artist.isNullOrBlank() -> mediaState.artist
-                            !mediaState.hasSessionAccess -> "GRANT NOTIFICATION ACCESS FOR TRACK META"
-                            mediaState.isPlaying -> "PLAYING"
-                            else -> "MEDIA TRANSPORT READY"
-                        },
+                        text = mediaState.title?.takeIf { it.isNotBlank() } ?: "NO ACTIVE MEDIA",
+                        style = styles.menuItem.copy(fontSize = 14.sp),
+                        color = AkColors.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val subtitle = when {
+                        !mediaState.artist.isNullOrBlank() && !mediaState.album.isNullOrBlank() ->
+                            "${mediaState.artist} — ${mediaState.album}"
+                        !mediaState.artist.isNullOrBlank() -> mediaState.artist
+                        !mediaState.hasSessionAccess -> "GRANT NOTIFICATION ACCESS FOR TRACK META"
+                        mediaState.isPlaying -> "PLAYING"
+                        else -> "MEDIA TRANSPORT READY"
+                    }
+                    Text(
+                        text = subtitle,
                         style = styles.consoleCaption.copy(fontSize = 10.sp),
                         color = AkColors.SoftCyan,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+
+                // Track Controls
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    MediaIconButton(
+                        icon = Icons.Outlined.SkipPrevious,
+                        desc = "Previous",
+                        active = false,
+                        accentColor = accent,
+                        glowEnabled = tokens.glowEnabled,
+                        onClick = onPrev,
+                    )
+                    MediaIconButton(
+                        icon = if (mediaState.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        desc = "Play or Pause",
+                        active = mediaState.isPlaying,
+                        accentColor = accent,
+                        glowEnabled = tokens.glowEnabled,
+                        onClick = onPlayPause,
+                    )
+                    MediaIconButton(
+                        icon = Icons.Outlined.SkipNext,
+                        desc = "Next",
+                        active = false,
+                        accentColor = accent,
+                        glowEnabled = tokens.glowEnabled,
+                        onClick = onNext,
+                    )
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MediaIconButton(icon = Icons.Outlined.SkipPrevious, desc = "Previous", active = false, onClick = onPrev)
-                MediaIconButton(
-                    icon = if (mediaState.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                    desc = "Play or Pause",
-                    active = mediaState.isPlaying,
-                    onClick = onPlayPause,
+
+            // Segmented Seek Bar + Elapsed / Duration Timestamps
+            if (mediaState.durationMs > 0L) {
+                MediaSeekBarRow(
+                    durationMs = mediaState.durationMs,
+                    basePositionMs = mediaState.positionMs,
+                    playbackSpeed = mediaState.playbackSpeed,
+                    lastUpdateElapsedMs = mediaState.lastPositionUpdateElapsedMs,
+                    isPlaying = mediaState.isPlaying,
+                    accentColor = accent,
+                    onSeekTo = onSeekTo,
                 )
-                MediaIconButton(icon = Icons.Outlined.SkipNext, desc = "Next", active = false, onClick = onNext)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaSeekBarRow(
+    durationMs: Long,
+    basePositionMs: Long,
+    playbackSpeed: Float,
+    lastUpdateElapsedMs: Long,
+    isPlaying: Boolean,
+    accentColor: Color,
+    onSeekTo: (Long) -> Unit,
+) {
+    val styles = LocalAkTextStyles.current
+    var nowElapsedMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(isPlaying, basePositionMs, lastUpdateElapsedMs, durationMs, isScrubbing) {
+        nowElapsedMs = SystemClock.elapsedRealtime()
+        while (isPlaying && !isScrubbing && isActive && durationMs > 0L) {
+            delay(500L)
+            nowElapsedMs = SystemClock.elapsedRealtime()
+        }
+    }
+
+    val displayedPosMs = if (isScrubbing) {
+        MediaPlaybackMath.targetPositionMs(scrubFraction, durationMs)
+    } else {
+        MediaPlaybackMath.computeLivePositionMs(
+            basePositionMs = basePositionMs,
+            durationMs = durationMs,
+            isPlaying = isPlaying,
+            playbackSpeed = playbackSpeed,
+            lastUpdateElapsedMs = lastUpdateElapsedMs,
+            nowElapsedMs = nowElapsedMs,
+        )
+    }
+    val fraction = if (isScrubbing) {
+        scrubFraction.coerceIn(0f, 1f)
+    } else {
+        MediaPlaybackMath.computeFraction(displayedPosMs, durationMs)
+    }
+
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestOnSeekTo by rememberUpdatedState(onSeekTo)
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = MediaPlaybackMath.formatDurationMs(displayedPosMs),
+                style = styles.consoleCaption.copy(fontSize = 9.sp),
+                color = if (isScrubbing || isPlaying) accentColor else AkColors.Text,
+            )
+            Text(
+                text = MediaPlaybackMath.formatDurationMs(durationMs),
+                style = styles.consoleCaption.copy(fontSize = 9.sp),
+                color = AkColors.SoftCyan,
+            )
+        }
+
+        var widthPx by remember { mutableFloatStateOf(1f) }
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(14.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures { offset ->
+                        widthPx = size.width.toFloat().coerceAtLeast(1f)
+                        val frac = (offset.x / widthPx).coerceIn(0f, 1f)
+                        latestOnSeekTo(MediaPlaybackMath.targetPositionMs(frac, latestDurationMs))
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            widthPx = size.width.toFloat().coerceAtLeast(1f)
+                            isScrubbing = true
+                            scrubFraction = (offset.x / widthPx).coerceIn(0f, 1f)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            widthPx = size.width.toFloat().coerceAtLeast(1f)
+                            scrubFraction = (change.position.x / widthPx).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = {
+                            val target = MediaPlaybackMath.targetPositionMs(scrubFraction, latestDurationMs)
+                            isScrubbing = false
+                            latestOnSeekTo(target)
+                        },
+                        onDragCancel = {
+                            isScrubbing = false
+                        },
+                    )
+                },
+        ) {
+            val segments = 20
+            val gap = 2.5.dp.toPx()
+            val segW = (size.width - gap * (segments - 1)) / segments
+            val filledCount = (fraction * segments).roundToInt()
+
+            for (i in 0 until segments) {
+                val x = i * (segW + gap)
+                val filled = i < filledCount
+                drawRoundRect(
+                    color = if (filled) accentColor else AkColors.Panel,
+                    topLeft = Offset(x, 2.dp.toPx()),
+                    size = Size(segW, size.height - 4.dp.toPx()),
+                    cornerRadius = CornerRadius(1.dp.toPx()),
+                )
+                drawRoundRect(
+                    color = if (filled) accentColor else AkColors.Line,
+                    topLeft = Offset(x, 2.dp.toPx()),
+                    size = Size(segW, size.height - 4.dp.toPx()),
+                    cornerRadius = CornerRadius(1.dp.toPx()),
+                    style = Stroke(width = 0.7.dp.toPx()),
+                )
             }
         }
     }
@@ -1521,6 +2129,8 @@ private fun MediaIconButton(
     icon: ImageVector,
     desc: String,
     active: Boolean,
+    accentColor: Color,
+    glowEnabled: Boolean,
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -1530,9 +2140,10 @@ private fun MediaIconButton(
     Box(
         modifier = Modifier
             .size(30.dp)
+            .akActiveGlow(active = highlighted && glowEnabled, color = accentColor, cornerCut = 4.dp)
             .clip(shape)
             .background(if (highlighted) AkColors.NavyTranslucent else AkColors.Panel, shape)
-            .border(0.9.dp, if (highlighted) AkColors.Cyan else AkColors.Line, shape)
+            .border(0.9.dp, if (highlighted) accentColor else AkColors.Line, shape)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -1543,7 +2154,7 @@ private fun MediaIconButton(
         Icon(
             imageVector = icon,
             contentDescription = desc,
-            tint = if (highlighted) AkColors.Cyan else AkColors.Text,
+            tint = if (highlighted) accentColor else AkColors.Text,
             modifier = Modifier.size(16.dp),
         )
     }
@@ -1558,17 +2169,18 @@ private fun SmallHudBadge(
     onClick: () -> Unit,
 ) {
     val styles = LocalAkTextStyles.current
+    val tokens = LocalAkHudTokens.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val highlighted = active || isPressed
     val accent = when {
         isRisky -> AkColors.Red
-        highlighted -> AkColors.Cyan
+        highlighted -> tokens.accentColor
         else -> AkColors.Line
     }
     val textColor = when {
         isRisky -> AkColors.Red
-        highlighted -> AkColors.Cyan
+        highlighted -> tokens.accentColor
         else -> AkColors.SoftCyan
     }
     val shape = NotchedCornerShape(4.dp, 0.dp, 4.dp, 0.dp)
@@ -1617,6 +2229,8 @@ private fun BarSliderRow(
     onValueChange: (Float) -> Unit,
 ) {
     val styles = LocalAkTextStyles.current
+    val tokens = LocalAkHudTokens.current
+    val accent = tokens.accentColor
     val haptic = LocalHapticFeedback.current
     val clamped = value.coerceIn(0f, 1f)
 
@@ -1644,7 +2258,7 @@ private fun BarSliderRow(
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = AkColors.Cyan,
+                    tint = accent,
                     modifier = Modifier.size(15.dp),
                 )
                 Text(
@@ -1666,10 +2280,10 @@ private fun BarSliderRow(
                     Text(
                         text = secondaryTag,
                         style = styles.consoleCaption.copy(fontSize = 9.sp),
-                        color = if (secondaryActive) AkColors.Cyan else AkColors.SoftCyan,
+                        color = if (secondaryActive) accent else AkColors.SoftCyan,
                         modifier = Modifier
                             .background(if (secondaryActive) AkColors.NavyTranslucent else AkColors.Panel)
-                            .border(0.8.dp, if (secondaryActive) AkColors.Cyan else AkColors.Line)
+                            .border(0.8.dp, if (secondaryActive) accent else AkColors.Line)
                             .clickable(onClick = onSecondaryTagClick)
                             .padding(horizontal = 5.dp, vertical = 2.dp),
                     )
@@ -1705,13 +2319,13 @@ private fun BarSliderRow(
                 val x = i * (segW + gap)
                 val filled = i < filledCount
                 drawRoundRect(
-                    color = if (filled) AkColors.Cyan else AkColors.Panel,
+                    color = if (filled) accent else AkColors.Panel,
                     topLeft = Offset(x, 2.dp.toPx()),
                     size = Size(segW, size.height - 4.dp.toPx()),
                     cornerRadius = CornerRadius(1.5.dp.toPx()),
                 )
                 drawRoundRect(
-                    color = if (filled) AkColors.Cyan else AkColors.Line,
+                    color = if (filled) accent else AkColors.Line,
                     topLeft = Offset(x, 2.dp.toPx()),
                     size = Size(segW, size.height - 4.dp.toPx()),
                     cornerRadius = CornerRadius(1.5.dp.toPx()),

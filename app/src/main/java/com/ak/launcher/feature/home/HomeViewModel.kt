@@ -64,6 +64,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -425,11 +426,16 @@ class HomeViewModel @Inject constructor(
         LayoutBundle(tiles, folders, page, folderId, longTile)
     }
 
+    private val liveMediaStateFlow = merge(
+        mediaControlRepository.stateChangesFlow,
+        panelMediaState,
+    )
+
     private val panelControlsBundleFlow = combine(
         showSystemLogPanel,
         systemPanelController.snapshotChangesFlow,
         manualControlsOverride,
-        panelMediaState,
+        liveMediaStateFlow,
         globalShadeConnected,
     ) { showPanel, sysSnap, manual, media, shadeConnected ->
         Five(showPanel, manual ?: sysSnap, media, shadeConnected, Unit)
@@ -552,6 +558,10 @@ class HomeViewModel @Inject constructor(
             quickPicker = extras.quickPicker,
             notificationPanelEnabled = prefs.notificationPanelEnabled,
             notificationPanelShowSliders = prefs.notificationPanelShowSliders,
+            shadeTransparencyPercent = prefs.shadeTransparencyPercent,
+            shadeAccentPreset = prefs.shadeAccentPreset,
+            shadeQsColumns = prefs.shadeQsColumns,
+            shadeVibrationEnabled = prefs.shadeVibrationEnabled,
             telemetry = sys.telemetry,
             isDefaultHome = sys.defaultHome,
             torchEnabled = sys.torch,
@@ -899,6 +909,39 @@ class HomeViewModel @Inject constructor(
     fun panelMediaNext() {
         mediaControlRepository.next()
         panelMediaState.value = mediaControlRepository.readState()
+    }
+
+    fun panelMediaSeekTo(positionMs: Long) {
+        mediaControlRepository.seekTo(positionMs)
+        panelMediaState.value = mediaControlRepository.readState()
+    }
+
+    fun panelMediaOpenApp() {
+        if (mediaControlRepository.openActiveMediaApp()) {
+            showSystemLogPanel.value = false
+        } else {
+            openNotificationListenerSettings()
+        }
+    }
+
+    fun pulseShadeHaptic(longPress: Boolean) {
+        val enabled = uiState.value.shadeVibrationEnabled
+        if (longPress) haptics.longPress(enabled) else haptics.tap(enabled)
+    }
+
+    fun openHeaderClock() {
+        showSystemLogPanel.value = false
+        systemPanelController.openClockAlarms()
+    }
+
+    fun openHeaderDate() {
+        showSystemLogPanel.value = false
+        systemPanelController.openCalendarApp()
+    }
+
+    fun openHeaderBattery() {
+        showSystemLogPanel.value = false
+        systemPanelController.openBatteryUsage()
     }
 
     fun setNotificationFilterTab(tab: NotificationFilterTab) {

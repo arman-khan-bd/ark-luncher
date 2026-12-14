@@ -39,6 +39,7 @@ import com.ak.launcher.core.system.DeviceActionController
 import com.ak.launcher.core.system.DeviceTelemetry
 import com.ak.launcher.core.system.DeviceTelemetryRepository
 import com.ak.launcher.core.designsystem.AkLauncherTheme
+import com.ak.launcher.feature.keyboard.AkHaptics
 import com.ak.launcher.feature.notifications.NotificationEntryModel
 import com.ak.launcher.feature.notifications.NotificationFilterTab
 import com.ak.launcher.feature.notifications.NotificationPanelSheet
@@ -77,6 +78,7 @@ interface ShadeOverlayEntryPoint {
     fun actionController(): DeviceActionController
     fun telemetryRepository(): DeviceTelemetryRepository
     fun mediaControlRepository(): MediaControlRepository
+    fun akHaptics(): AkHaptics
 }
 
 /**
@@ -101,6 +103,7 @@ class GlobalShadeOverlayHost(
     private val actionController = entryPoint.actionController()
     private val telemetryRepository = entryPoint.telemetryRepository()
     private val mediaControlRepository = entryPoint.mediaControlRepository()
+    private val akHaptics = entryPoint.akHaptics()
 
     private val currentPrefs = MutableStateFlow(preferencesManager.defaultSnapshot())
     private val currentTelemetry = MutableStateFlow(DeviceTelemetry())
@@ -193,6 +196,7 @@ class GlobalShadeOverlayHost(
                         val dx = event.rawX - downX
                         if (!dragging && GlobalShadeDragMath.shouldBeginPullDown(dx, dy, touchSlop)) {
                             dragging = true
+                            akHaptics.tap(currentPrefs.value.shadeVibrationEnabled)
                             showPanelWindow(initialTranslationFraction = -1f)
                             applyPanelTranslation(
                                 GlobalShadeDragMath.computePullDownTranslationY(event.rawY, panelHeightPx),
@@ -220,6 +224,7 @@ class GlobalShadeOverlayHost(
                                 velocityYPxPerSec = velY,
                             )
                             if (snapOpen) {
+                                akHaptics.tap(currentPrefs.value.shadeVibrationEnabled)
                                 animateSheetTo(
                                     targetTranslationY = 0f,
                                     dismissOnEnd = false,
@@ -399,7 +404,10 @@ class GlobalShadeOverlayHost(
                     locallySnoozedKeys = locallySnoozedKeys,
                 )
 
-                AkLauncherTheme(preferences = prefs) {
+                val effectivePrefs = prefs.copy(
+                    accentPreset = prefs.shadeAccentPreset ?: prefs.accentPreset,
+                )
+                AkLauncherTheme(preferences = effectivePrefs) {
                     NotificationPanelSheet(
                         telemetry = telemetry,
                         listenerAccessEnabled = listenerEnabled,
@@ -414,6 +422,8 @@ class GlobalShadeOverlayHost(
                         torchEnabled = torchEnabled,
                         controlsSnapshot = controls,
                         activeQsTiles = activeQsTiles,
+                        qsColumns = prefs.shadeQsColumns,
+                        shadeTransparencyPercent = prefs.shadeTransparencyPercent,
                         mediaState = mediaState,
                         showSliders = prefs.notificationPanelShowSliders,
                         globalOverlayConnected = true,
@@ -434,11 +444,27 @@ class GlobalShadeOverlayHost(
                                 animateSheetTo(0f, dismissOnEnd = false, interactiveWhenOpen = true)
                             }
                         },
+                        onHapticPulse = { longPress ->
+                            val enabled = currentPrefs.value.shadeVibrationEnabled
+                            if (longPress) akHaptics.longPress(enabled) else akHaptics.tap(enabled)
+                        },
                         onOpenShadeSetup = {
                             detachPanelImmediately()
                             launchShadeSetupScreen()
                         },
                         onOpenSystemPanel = ::openNativeSystemPanelAfterClosing,
+                        onHeaderClockClick = {
+                            detachPanelImmediately()
+                            systemPanelController.openClockAlarms()
+                        },
+                        onHeaderDateClick = {
+                            detachPanelImmediately()
+                            systemPanelController.openCalendarApp()
+                        },
+                        onHeaderBatteryClick = {
+                            detachPanelImmediately()
+                            systemPanelController.openBatteryUsage()
+                        },
                         onQsTileTap = { tile ->
                             hostScope.launch {
                                 val outcome = systemPanelController.executeQsTileTap(
@@ -558,6 +584,18 @@ class GlobalShadeOverlayHost(
                             mediaControlRepository.next()
                             currentMedia.value = mediaControlRepository.readState()
                         },
+                        onMediaSeekTo = { posMs ->
+                            mediaControlRepository.seekTo(posMs)
+                            currentMedia.value = mediaControlRepository.readState()
+                        },
+                        onMediaOpenApp = {
+                            if (mediaControlRepository.openActiveMediaApp()) {
+                                detachPanelImmediately()
+                            } else {
+                                detachPanelImmediately()
+                                notificationRepository.openNotificationListenerSettings()
+                            }
+                        },
                         onSelectFilterTab = { tab -> currentFilterTab.value = tab },
                         onTogglePinPackage = { pkg, appName ->
                             notificationRepository.togglePinPackage(pkg, appName)
@@ -646,6 +684,11 @@ class GlobalShadeOverlayHost(
                     currentControls.value = snap
                 }
             }
+            launch {
+                mediaControlRepository.stateChangesFlow.collectLatest { media ->
+                    currentMedia.value = media
+                }
+            }
         }
     }
 
@@ -653,7 +696,8 @@ class GlobalShadeOverlayHost(
         val wrapper = sheetWrapper ?: return
         val scrim = scrimView ?: return
         wrapper.translationY = translationY
-        scrim.alpha = GlobalShadeDragMath.computeScrimAlpha(translationY, panelHeightPx, maxAlpha = 1f)
+        val maxScrim = GlobalShadeDragMath.scrimMaxAlpha(currentPrefs.value.shadeTransparencyPercent)
+        scrim.alpha = GlobalShadeDragMath.computeScrimAlpha(translationY, panelHeightPx, maxAlpha = maxScrim)
     }
 
     private fun animateSheetTo(

@@ -36,6 +36,7 @@ data class DeviceTelemetry(
     val isCharging: Boolean = false,
     val dayOfMonth: Int = 1,
     val monthShort: String = "JAN",
+    val dayOfWeekShort: String = "MON",
     val dateProgress: Float = 0f,
     val storageUsedPercent: Int = 0,
     val storageUsedFraction: Float = 0f,
@@ -140,6 +141,7 @@ class DeviceTelemetryRepository @Inject constructor(
     private data class ClockSnapshot(
         val dayOfMonth: Int,
         val monthShort: String,
+        val dayOfWeekShort: String,
         val dateProgress: Float,
         val hour: Int,
         val minute: Int,
@@ -152,10 +154,12 @@ class DeviceTelemetryRepository @Inject constructor(
             val day = cal.get(Calendar.DAY_OF_MONTH)
             val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH).coerceAtLeast(1)
             val monthIdx = cal.get(Calendar.MONTH)
+            val dowIdx = (cal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY).coerceIn(0, 6)
             emit(
                 ClockSnapshot(
                     dayOfMonth = day,
                     monthShort = MONTH_SHORT_NAMES.getOrElse(monthIdx) { "JAN" },
+                    dayOfWeekShort = DAY_OF_WEEK_NAMES.getOrElse(dowIdx) { "MON" },
                     dateProgress = day.toFloat() / daysInMonth.toFloat(),
                     hour = cal.get(Calendar.HOUR_OF_DAY),
                     minute = cal.get(Calendar.MINUTE),
@@ -189,6 +193,7 @@ class DeviceTelemetryRepository @Inject constructor(
             isCharging = charging,
             dayOfMonth = clock.dayOfMonth,
             monthShort = clock.monthShort,
+            dayOfWeekShort = clock.dayOfWeekShort,
             dateProgress = clock.dateProgress,
             storageUsedPercent = storage.usedPercent,
             storageUsedFraction = storage.usedFraction,
@@ -208,6 +213,9 @@ class DeviceTelemetryRepository @Inject constructor(
         val MONTH_SHORT_NAMES = listOf(
             "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
             "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+        )
+        val DAY_OF_WEEK_NAMES = listOf(
+            "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT",
         )
     }
 

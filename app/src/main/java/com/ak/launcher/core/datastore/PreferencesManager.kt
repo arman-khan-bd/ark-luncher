@@ -64,6 +64,10 @@ class PreferencesManager @Inject constructor(
         val NOTIF_PANEL_SLIDERS = booleanPreferencesKey("notif_panel_sliders")
         val GLOBAL_SHADE_OVERLAY = booleanPreferencesKey("global_shade_overlay_enabled")
         val SHADE_TRIGGER_HEIGHT_DP = intPreferencesKey("shade_trigger_height_dp")
+        val SHADE_TRANSPARENCY_PCT = intPreferencesKey("shade_transparency_pct")
+        val SHADE_ACCENT_PRESET = stringPreferencesKey("shade_accent_preset")
+        val SHADE_QS_COLUMNS = intPreferencesKey("shade_qs_columns")
+        val SHADE_VIBRATION = booleanPreferencesKey("shade_vibration_enabled")
         val QS_TILE_ORDER = stringPreferencesKey("qs_tile_order")
         val WEATHER_LAT = doublePreferencesKey("weather_lat")
         val WEATHER_LON = doublePreferencesKey("weather_lon")
@@ -110,7 +114,13 @@ class PreferencesManager @Inject constructor(
                 notificationPanelEnabled = prefs[Keys.NOTIF_PANEL_ENABLED] ?: true,
                 notificationPanelShowSliders = prefs[Keys.NOTIF_PANEL_SLIDERS] ?: true,
                 globalShadeOverlayEnabled = prefs[Keys.GLOBAL_SHADE_OVERLAY] ?: true,
-                shadeTriggerHeightDp = (prefs[Keys.SHADE_TRIGGER_HEIGHT_DP] ?: 28).coerceIn(18, 48),
+                shadeTriggerHeightDp = (prefs[Keys.SHADE_TRIGGER_HEIGHT_DP] ?: 28).coerceIn(16, 56),
+                shadeTransparencyPercent = (prefs[Keys.SHADE_TRANSPARENCY_PCT] ?: 6).coerceIn(0, 55),
+                shadeAccentPreset = prefs[Keys.SHADE_ACCENT_PRESET]?.takeIf { it.isNotBlank() }?.let { raw ->
+                    runCatching { enumValueOf<AccentPreset>(raw) }.getOrNull()
+                },
+                shadeQsColumns = (prefs[Keys.SHADE_QS_COLUMNS] ?: 4).coerceIn(3, 5),
+                shadeVibrationEnabled = prefs[Keys.SHADE_VIBRATION] ?: true,
                 qsTileOrderSerialized = prefs[Keys.QS_TILE_ORDER].orEmpty(),
                 weatherLat = prefs[Keys.WEATHER_LAT],
                 weatherLon = prefs[Keys.WEATHER_LON],
@@ -145,8 +155,18 @@ class PreferencesManager @Inject constructor(
     suspend fun setNotificationPanelEnabled(enabled: Boolean) = update(Keys.NOTIF_PANEL_ENABLED, enabled)
     suspend fun setNotificationPanelShowSliders(show: Boolean) = update(Keys.NOTIF_PANEL_SLIDERS, show)
     suspend fun setGlobalShadeOverlayEnabled(enabled: Boolean) = update(Keys.GLOBAL_SHADE_OVERLAY, enabled)
-    suspend fun setShadeTriggerHeightDp(dp: Int) = update(Keys.SHADE_TRIGGER_HEIGHT_DP, dp.coerceIn(18, 48))
+    suspend fun setShadeTriggerHeightDp(dp: Int) = update(Keys.SHADE_TRIGGER_HEIGHT_DP, dp.coerceIn(16, 56))
+    suspend fun setShadeTransparencyPercent(percent: Int) = update(Keys.SHADE_TRANSPARENCY_PCT, percent.coerceIn(0, 55))
+    suspend fun setShadeQsColumns(columns: Int) = update(Keys.SHADE_QS_COLUMNS, columns.coerceIn(3, 5))
+    suspend fun setShadeVibrationEnabled(enabled: Boolean) = update(Keys.SHADE_VIBRATION, enabled)
     suspend fun setQsTileOrderSerialized(serialized: String) = update(Keys.QS_TILE_ORDER, serialized)
+
+    suspend fun setShadeAccentPreset(preset: AccentPreset?) {
+        dataStore.edit {
+            if (preset == null) it.remove(Keys.SHADE_ACCENT_PRESET)
+            else it[Keys.SHADE_ACCENT_PRESET] = preset.name
+        }
+    }
 
     suspend fun setSelectedIconPack(packageName: String?) {
         dataStore.edit {
@@ -219,6 +239,14 @@ class PreferencesManager @Inject constructor(
             it[Keys.NOTIF_PANEL_SLIDERS] = prefs.notificationPanelShowSliders
             it[Keys.GLOBAL_SHADE_OVERLAY] = prefs.globalShadeOverlayEnabled
             it[Keys.SHADE_TRIGGER_HEIGHT_DP] = prefs.shadeTriggerHeightDp
+            it[Keys.SHADE_TRANSPARENCY_PCT] = prefs.shadeTransparencyPercent
+            if (prefs.shadeAccentPreset == null) {
+                it.remove(Keys.SHADE_ACCENT_PRESET)
+            } else {
+                it[Keys.SHADE_ACCENT_PRESET] = prefs.shadeAccentPreset.name
+            }
+            it[Keys.SHADE_QS_COLUMNS] = prefs.shadeQsColumns
+            it[Keys.SHADE_VIBRATION] = prefs.shadeVibrationEnabled
             it[Keys.QS_TILE_ORDER] = prefs.qsTileOrderSerialized
             if (prefs.weatherLat != null && prefs.weatherLon != null) {
                 it[Keys.WEATHER_LAT] = prefs.weatherLat

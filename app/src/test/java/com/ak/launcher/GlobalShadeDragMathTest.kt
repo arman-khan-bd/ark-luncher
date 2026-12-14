@@ -51,4 +51,15 @@ class GlobalShadeDragMathTest {
         assertFalse(GlobalShadeDragMath.shouldDismissAfterSwipeUp(-100f, height, velocityYPxPerSec = 0f))
         assertTrue(GlobalShadeDragMath.shouldDismissAfterSwipeUp(-200f, height, velocityYPxPerSec = 0f))
     }
+
+    @Test
+    fun panelAndScrimAlphaClampTransparencyPercentSafely() {
+        assertEquals(0.98f, GlobalShadeDragMath.panelBackgroundAlpha(-10), 0.001f)
+        assertEquals(0.94f, GlobalShadeDragMath.panelBackgroundAlpha(6), 0.001f)
+        assertEquals(0.45f, GlobalShadeDragMath.panelBackgroundAlpha(55), 0.001f)
+        assertEquals(0.45f, GlobalShadeDragMath.panelBackgroundAlpha(90), 0.001f)
+
+        assertTrue(GlobalShadeDragMath.scrimMaxAlpha(0) > GlobalShadeDragMath.scrimMaxAlpha(55))
+        assertEquals(0.76f, GlobalShadeDragMath.scrimMaxAlpha(0), 0.001f)
+    }
 }

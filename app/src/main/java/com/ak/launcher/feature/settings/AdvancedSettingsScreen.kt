@@ -358,8 +358,13 @@ fun AdvancedSettingsScreen(
                     }
                 }
 
-                // 5. Gestures & Double-Tap Lock + Notification Panel
-                if (matches("gesture", "swipe", "double", "tap", "lock", "notification", "panel", "slider")) {
+                // 5. Gestures, Double-Tap Lock & System Log Notification Panel
+                if (matches(
+                        "gesture", "swipe", "double", "tap", "lock", "notification", "panel",
+                        "slider", "transparency", "opacity", "alpha", "accent", "color",
+                        "columns", "trigger", "size", "height", "vibration", "haptic", "shade",
+                    )
+                ) {
                     item(key = "sec_gestures_notif") {
                         SettingsSectionPanel("GESTURES, DOUBLE-TAP LOCK & NOTIFICATION PANEL") {
                             SettingLabel("DOUBLE-TAP HOME")
@@ -414,6 +419,49 @@ fun AdvancedSettingsScreen(
                                 metaTag = if (prefs.globalShadeOverlayEnabled) "ON" else "OFF",
                                 active = prefs.globalShadeOverlayEnabled,
                                 onClick = { viewModel.setGlobalShadeOverlayEnabled(!prefs.globalShadeOverlayEnabled) },
+                            )
+                            SettingLabel("SHADE TRANSPARENCY: ${prefs.shadeTransparencyPercent}%")
+                            Slider(
+                                value = prefs.shadeTransparencyPercent.toFloat(),
+                                onValueChange = { viewModel.setShadeTransparencyPercent(it.roundToInt()) },
+                                valueRange = 0f..55f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = tokens.accentColor,
+                                    activeTrackColor = tokens.accentColor,
+                                    inactiveTrackColor = AkColors.Line,
+                                ),
+                            )
+                            SettingLabel("SHADE ACCENT")
+                            FlowChips(
+                                options = listOf<AccentPreset?>(null) + AccentPreset.entries,
+                                selected = prefs.shadeAccentPreset,
+                                labelOf = { it?.label ?: "Theme Sync" },
+                                colorOf = { Color(it?.colorHex ?: prefs.accentPreset.colorHex) },
+                                onSelect = viewModel::setShadeAccentPreset,
+                            )
+                            SettingLabel("SHADE QUICK SETTINGS COLUMNS")
+                            FlowChips(
+                                options = listOf(3, 4, 5),
+                                selected = prefs.shadeQsColumns,
+                                labelOf = { "$it Columns" },
+                                onSelect = viewModel::setShadeQsColumns,
+                            )
+                            SettingLabel("SHADE TRIGGER SIZE: ${prefs.shadeTriggerHeightDp}dp")
+                            Slider(
+                                value = prefs.shadeTriggerHeightDp.toFloat(),
+                                onValueChange = { viewModel.setShadeTriggerHeightDp(it.roundToInt()) },
+                                valueRange = 16f..56f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = tokens.accentColor,
+                                    activeTrackColor = tokens.accentColor,
+                                    inactiveTrackColor = AkColors.Line,
+                                ),
+                            )
+                            AkCommandRow(
+                                command = "Shade vibration & haptic feedback",
+                                metaTag = if (prefs.shadeVibrationEnabled) "ON" else "OFF",
+                                active = prefs.shadeVibrationEnabled,
+                                onClick = { viewModel.setShadeVibrationEnabled(!prefs.shadeVibrationEnabled) },
                             )
                             AkCommandRow(
                                 command = "Global Pull-Down Shade Setup & Permissions",

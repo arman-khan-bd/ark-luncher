@@ -61,4 +61,14 @@ object GlobalShadeDragMath {
         if (panelHeightPx <= 0f) return true
         return -currentTranslationY >= panelHeightPx * DISMISS_DISTANCE_FRACTION
     }
+
+    fun panelBackgroundAlpha(transparencyPercent: Int): Float {
+        val clean = transparencyPercent.coerceIn(0, 55)
+        return (1f - (clean / 100f)).coerceIn(0.45f, 0.98f)
+    }
+
+    fun scrimMaxAlpha(transparencyPercent: Int): Float {
+        val clean = transparencyPercent.coerceIn(0, 55)
+        return (0.76f - (clean / 100f) * 0.45f).coerceIn(0.32f, 0.76f)
+    }
 }
