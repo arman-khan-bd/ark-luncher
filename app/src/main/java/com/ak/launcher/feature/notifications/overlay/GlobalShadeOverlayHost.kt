@@ -100,12 +100,13 @@ interface ShadeOverlayEntryPoint {
 }
 
 /**
- * Manages the AccessibilityService status-bar trigger and draggable full System Log overlay.
- * Only renders using TYPE_ACCESSIBILITY_OVERLAY (API 22+), never reads screen content,
- * and tears down all overlay Compose state when dismissed.
+ * Manages the global status-bar trigger/bar and draggable System Log overlay.
+ * Supports BOTH `TYPE_ACCESSIBILITY_OVERLAY` (API 22+ inside [AkAccessibilityService])
+ * and `TYPE_APPLICATION_OVERLAY` / `TYPE_PHONE` fallback inside [AkStatusOverlayService].
  */
 class GlobalShadeOverlayHost(
     private val serviceContext: Context,
+    private val useAccessibilityOverlay: Boolean = true,
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -168,7 +169,8 @@ class GlobalShadeOverlayHost(
                 val prev = currentPrefs.value
                 currentPrefs.value = prefs
 
-                val shouldAttachTrigger = prefs.globalShadeOverlayEnabled && prefs.notificationPanelEnabled
+                val shouldAttachTrigger = prefs.statusBarEnabled ||
+                    (prefs.globalShadeOverlayEnabled && prefs.notificationPanelEnabled)
                 when {
                     shouldAttachTrigger && triggerView == null -> attachTriggerStrip(prefs)
                     !shouldAttachTrigger && triggerView != null -> removeTriggerStrip()
@@ -188,7 +190,11 @@ class GlobalShadeOverlayHost(
         }
     }
 
-    fun isSupportedOnDevice(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
+    fun isSupportedOnDevice(): Boolean = if (useAccessibilityOverlay) {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1
+    } else {
+        true
+    }
 
     fun isOverlayShowing(): Boolean = panelRoot != null
 
@@ -364,8 +370,15 @@ class GlobalShadeOverlayHost(
     private fun syncTriggerStatusBarVisibility() {
         val show = shouldShowCustomStatusBarOverlay() && triggerView != null
         triggerComposeView?.visibility = if (show) View.VISIBLE else View.GONE
-        AkAccessibilityService.setGlobalStatusBarShowing(show)
+        if (useAccessibilityOverlay) {
+            AkAccessibilityService.setGlobalStatusBarShowing(show)
+            GlobalStatusOverlayCoordinator.updateAccessibilityOverlayVisible(show)
+        } else {
+            GlobalStatusOverlayCoordinator.updateAppOverlayVisible(show)
+        }
         if (show) {
+            triggerComposeView?.requestLayout()
+            triggerView?.requestLayout()
             notificationRepository.refreshAccessStatus()
             startTriggerTelemetryIfNeeded()
         } else {
@@ -375,13 +388,20 @@ class GlobalShadeOverlayHost(
     }
 
     private fun attachTriggerStrip(prefs: LauncherPreferences) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1 || isDestroyed) return
+        if (!isSupportedOnDevice() || isDestroyed) return
         val wm = windowManager ?: return
         if (triggerView != null) return
 
         val geom = computeCurrentTriggerGeometry(prefs)
         triggerSlopMultiplier = geom.touchSlopMultiplier
-        val params = Api22OverlayParams.createTriggerParams(geom.widthPx, geom.heightPx)
+        val compactNow = isFullscreenImmersive && prefs.shadeCompactInFullscreen
+        val useFullWidth = prefs.statusBarEnabled && !compactNow
+        val params = Api22OverlayParams.createTriggerParams(
+            widthPx = geom.widthPx,
+            heightPx = geom.heightPx,
+            useFullWidth = useFullWidth,
+            useAccessibilityOverlay = useAccessibilityOverlay,
+        )
         val baseSlop = ViewConfiguration.get(serviceContext).scaledTouchSlop.toFloat()
 
         val trigger = object : FrameLayout(serviceContext) {
@@ -470,6 +490,8 @@ class GlobalShadeOverlayHost(
         val triggerOwner = OverlayLifecycleOwner()
         triggerLifecycleOwner = triggerOwner
         triggerOwner.attachTo(trigger)
+        trigger.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        trigger.fitsSystemWindows = false
 
         val barComposeView = ComposeView(serviceContext).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -495,6 +517,7 @@ class GlobalShadeOverlayHost(
                 }
             }
         }
+        triggerOwner.attachTo(barComposeView)
         triggerComposeView = barComposeView
         trigger.addView(
             barComposeView,
@@ -535,7 +558,12 @@ class GlobalShadeOverlayHost(
                         triggerLifecycleOwner = null
                         triggerComposeView = null
                         triggerView = null
-                        AkAccessibilityService.setGlobalStatusBarShowing(false)
+                        if (useAccessibilityOverlay) {
+                            AkAccessibilityService.setGlobalStatusBarShowing(false)
+                            GlobalStatusOverlayCoordinator.updateAccessibilityOverlayVisible(false)
+                        } else {
+                            GlobalStatusOverlayCoordinator.updateAppOverlayVisible(false)
+                        }
                     }
                 }
             },
@@ -599,15 +627,24 @@ class GlobalShadeOverlayHost(
     }
 
     private fun updateTriggerGeometry(explicitLandscape: Boolean = isLandscapeNow()) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1 || isDestroyed) return
+        if (!isSupportedOnDevice() || isDestroyed) return
         val wm = windowManager ?: return
         val trigger = triggerView ?: return
         val lp = (trigger.layoutParams as? WindowManager.LayoutParams) ?: return
-        val geom = computeCurrentTriggerGeometry(currentPrefs.value, isLandscape = explicitLandscape)
+        val prefs = currentPrefs.value
+        val geom = computeCurrentTriggerGeometry(prefs, isLandscape = explicitLandscape)
         triggerSlopMultiplier = geom.touchSlopMultiplier
-        if (lp.width == geom.widthPx && lp.height == geom.heightPx) return
-        lp.width = geom.widthPx
+        val compactNow = isFullscreenImmersive && prefs.shadeCompactInFullscreen
+        val useFullWidth = prefs.statusBarEnabled && !compactNow
+        val targetWidth = if (useFullWidth) WindowManager.LayoutParams.MATCH_PARENT else geom.widthPx
+        val targetGravity = Gravity.TOP or if (useFullWidth) Gravity.START else Gravity.CENTER_HORIZONTAL
+        if (lp.width == targetWidth && lp.height == geom.heightPx && lp.gravity == targetGravity) return
+        lp.width = targetWidth
         lp.height = geom.heightPx
+        lp.gravity = targetGravity
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Api30LayoutParams.applyEdgeToEdge(lp)
+        }
         runCatching { wm.updateViewLayout(trigger, lp) }
     }
 
@@ -616,7 +653,12 @@ class GlobalShadeOverlayHost(
         attachRetryRunnable = null
         triggerTelemetryJob?.cancel()
         triggerTelemetryJob = null
-        AkAccessibilityService.setGlobalStatusBarShowing(false)
+        if (useAccessibilityOverlay) {
+            AkAccessibilityService.setGlobalStatusBarShowing(false)
+            GlobalStatusOverlayCoordinator.updateAccessibilityOverlayVisible(false)
+        } else {
+            GlobalStatusOverlayCoordinator.updateAppOverlayVisible(false)
+        }
         val wm = windowManager ?: return
         val view = triggerView ?: return
         triggerView = null
@@ -630,7 +672,12 @@ class GlobalShadeOverlayHost(
         val density = serviceContext.resources.displayMetrics.density
         val resId = serviceContext.resources.getIdentifier("status_bar_height", "dimen", "android")
         val statusBarPx = if (resId > 0) serviceContext.resources.getDimensionPixelSize(resId) else 0
-        return maxOf(statusBarPx, measuredTopBarInsetPx, (24f * density).roundToInt())
+        val metricsTopPx = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowManager?.let { Api30WindowMetrics.topStatusAndCutoutPx(it) } ?: 0
+        } else {
+            0
+        }
+        return maxOf(statusBarPx, metricsTopPx, measuredTopBarInsetPx, (24f * density).roundToInt())
     }
 
     private fun resolveScreenSizePx(): Pair<Int, Int> {
@@ -663,7 +710,7 @@ class GlobalShadeOverlayHost(
     }
 
     private fun showPanelWindow(initialTranslationFraction: Float) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1 || isDestroyed) return
+        if (!isSupportedOnDevice() || isDestroyed) return
         val wm = windowManager ?: return
         if (panelRoot != null) return
         isDismissing = false
@@ -1128,7 +1175,10 @@ class GlobalShadeOverlayHost(
         )
         root.addView(sheetContainer)
 
-        val params = Api22OverlayParams.createPanelParams(interactive = false)
+        val params = Api22OverlayParams.createPanelParams(
+            interactive = false,
+            useAccessibilityOverlay = useAccessibilityOverlay,
+        )
         panelLayoutParams = params
         scrimView = scrim
         sheetWrapper = sheetContainer
@@ -1218,7 +1268,7 @@ class GlobalShadeOverlayHost(
     }
 
     private fun makePanelInteractive() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return
+        if (!isSupportedOnDevice()) return
         val wm = windowManager ?: return
         val root = panelRoot ?: return
         val lp = panelLayoutParams ?: return
@@ -1362,39 +1412,64 @@ class GlobalShadeOverlayHost(
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.LOLLIPOP_MR1)
     private object Api22OverlayParams {
-        fun createTriggerParams(widthPx: Int, heightPx: Int): WindowManager.LayoutParams {
+        private fun windowTypeFor(useAccessibilityOverlay: Boolean): Int {
+            return when {
+                useAccessibilityOverlay && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 ->
+                    Api22WindowType.accessibilityOverlayType()
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ->
+                    Api26WindowType.applicationOverlayType()
+                else -> {
+                    @Suppress("DEPRECATION")
+                    WindowManager.LayoutParams.TYPE_PHONE
+                }
+            }
+        }
+
+        fun createTriggerParams(
+            widthPx: Int,
+            heightPx: Int,
+            useFullWidth: Boolean,
+            useAccessibilityOverlay: Boolean,
+        ): WindowManager.LayoutParams {
             return WindowManager.LayoutParams(
-                widthPx.coerceAtLeast(1),
+                if (useFullWidth) WindowManager.LayoutParams.MATCH_PARENT else widthPx.coerceAtLeast(1),
                 heightPx.coerceAtLeast(1),
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                windowTypeFor(useAccessibilityOverlay),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS,
                 PixelFormat.TRANSLUCENT,
             ).apply {
-                gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                gravity = Gravity.TOP or if (useFullWidth) Gravity.START else Gravity.CENTER_HORIZONTAL
                 x = 0
                 y = 0
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Api30LayoutParams.applyEdgeToEdge(this)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     Api28CutoutSupport.allowShortEdges(this)
                 }
             }
         }
 
-        fun createPanelParams(interactive: Boolean): WindowManager.LayoutParams {
+        fun createPanelParams(
+            interactive: Boolean,
+            useAccessibilityOverlay: Boolean,
+        ): WindowManager.LayoutParams {
             return WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                windowTypeFor(useAccessibilityOverlay),
                 if (interactive) interactivePanelFlags() else draggingPanelFlags(),
                 PixelFormat.TRANSLUCENT,
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
                 softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Api30LayoutParams.applyEdgeToEdge(this)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     Api28CutoutSupport.allowShortEdges(this)
                 }
             }
@@ -1404,13 +1479,25 @@ class GlobalShadeOverlayHost(
             return WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
         }
 
         fun interactivePanelFlags(): Int {
             return WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
         }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.LOLLIPOP_MR1)
+    private object Api22WindowType {
+        fun accessibilityOverlayType(): Int = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private object Api26WindowType {
+        fun applicationOverlayType(): Int = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
     }
 
     @RequiresApi(Build.VERSION_CODES.P)
@@ -1426,10 +1513,29 @@ class GlobalShadeOverlayHost(
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
+    private object Api30LayoutParams {
+        fun applyEdgeToEdge(params: WindowManager.LayoutParams) {
+            params.fitInsetsTypes = 0
+            params.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
     private object Api30WindowMetrics {
         fun sizePx(wm: WindowManager): Pair<Int, Int> {
             val b = wm.currentWindowMetrics.bounds
             return b.width().coerceAtLeast(1) to b.height().coerceAtLeast(1)
+        }
+
+        fun topStatusAndCutoutPx(wm: WindowManager): Int {
+            return runCatching {
+                val wi = wm.currentWindowMetrics.windowInsets
+                maxOf(
+                    wi.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top,
+                    wi.displayCutout?.safeInsetTop ?: 0,
+                )
+            }.getOrDefault(0)
         }
     }
 

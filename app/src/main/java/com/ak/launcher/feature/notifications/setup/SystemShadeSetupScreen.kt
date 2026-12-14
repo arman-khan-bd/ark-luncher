@@ -93,14 +93,15 @@ fun SystemShadeSetupScreen(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val anyGlobalOverlayActive = perms.accessibilityConnected || perms.drawOverAppsGranted
         AkWindowTitleBar(
             title = "AK // GLOBAL SHADE SETUP",
             statusTag = when {
-                !perms.overlaySupported -> "ANDROID 5.1+"
                 perms.accessibilityConnected -> "ACTIVE IN ALL APPS"
+                perms.drawOverAppsGranted -> "OVERLAY ACTIVE"
                 else -> "HOME FALLBACK"
             },
-            active = perms.accessibilityConnected,
+            active = anyGlobalOverlayActive,
             trailingActionIcon = Icons.AutoMirrored.Outlined.ArrowBack,
             onTrailingAction = onBack,
         )
@@ -328,7 +329,7 @@ fun SystemShadeSetupScreen(
                             )
                         }
                     }
-                    if (perms.accessibilityConnected) {
+                    if (perms.accessibilityConnected || perms.drawOverAppsGranted) {
                         AkCommandRow(
                             command = "Test Global Overlay Panel Now",
                             metaTag = "OPEN",
@@ -376,16 +377,16 @@ fun SystemShadeSetupScreen(
                 }
             }
 
-            // Step 2: Accessibility Overlay Service
+            // Step 2: Accessibility Overlay Service (Recommended - covers system status bar in every app)
             AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "STEP 2 // ACCESSIBILITY OVERLAY SERVICE",
+                        text = "STEP 2 // ACCESSIBILITY OVERLAY (RECOMMENDED)",
                         style = styles.menuItem,
                         color = AkColors.Cyan,
                     )
                     Text(
-                        text = "Needed to place the thin status-bar trigger over every app and open Android's system shade or power/lock actions on demand. Never reads app text or views.",
+                        text = "Best option: covers Android's status bar across ALL apps, lets you pull down the notification bar anywhere, and enables Lock & Power menu. Never reads screen content.",
                         style = styles.consoleLine,
                         color = AkColors.SoftCyan,
                     )
@@ -393,12 +394,35 @@ fun SystemShadeSetupScreen(
                         command = if (perms.overlaySupported) {
                             "Enable 'ak luncher Status Bar & Panel Overlay'"
                         } else {
-                            "Requires Android 5.1+ (use swipe down on Home)"
+                            "Requires Android 5.1+ (use Display Over Other Apps below)"
                         },
                         metaTag = if (perms.accessibilityConnected) "CONNECTED" else "ENABLE",
                         leadingIcon = Icons.Outlined.Settings,
                         active = perms.accessibilityConnected,
                         onClick = viewModel::openAccessibilitySettings,
+                    )
+                }
+            }
+
+            // Step 2B: Display Over Other Apps (1-Tap Alternative Overlay Service)
+            AkFramedPanel(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "STEP 2B // DISPLAY OVER OTHER APPS (1-TAP ALT)",
+                        style = styles.menuItem,
+                        color = AkColors.Cyan,
+                    )
+                    Text(
+                        text = "Alternative foreground overlay via SYSTEM_ALERT_WINDOW so our HUD Notification Bar still runs across external apps without Restricted Settings.",
+                        style = styles.consoleLine,
+                        color = AkColors.SoftCyan,
+                    )
+                    AkCommandRow(
+                        command = "Allow Display Over Other Apps",
+                        metaTag = if (perms.drawOverAppsGranted) "GRANTED" else "ALLOW",
+                        leadingIcon = Icons.Outlined.Tune,
+                        active = perms.drawOverAppsGranted,
+                        onClick = viewModel::openOverlayPermissionSettings,
                     )
                 }
             }

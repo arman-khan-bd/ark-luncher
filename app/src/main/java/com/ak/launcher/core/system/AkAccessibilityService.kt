@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import com.ak.launcher.feature.notifications.overlay.GlobalShadeOverlayHost
+import com.ak.launcher.feature.notifications.overlay.GlobalStatusOverlayCoordinator
 import java.lang.ref.WeakReference
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,10 +29,11 @@ class AkAccessibilityService : AccessibilityService() {
         instanceRef = WeakReference(this)
         val existing = shadeOverlayHost
         if (existing == null) {
-            shadeOverlayHost = GlobalShadeOverlayHost(this).also { it.start() }
+            shadeOverlayHost = GlobalShadeOverlayHost(this, useAccessibilityOverlay = true).also { it.start() }
         } else {
             existing.ensureTriggerAttached()
         }
+        GlobalStatusOverlayCoordinator.syncOverlayHosts(this, wantGlobalOverlay = true)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -47,9 +49,11 @@ class AkAccessibilityService : AccessibilityService() {
         shadeOverlayHost?.destroy()
         shadeOverlayHost = null
         setGlobalStatusBarShowing(false)
+        GlobalStatusOverlayCoordinator.updateAccessibilityOverlayVisible(false)
         if (instanceRef.get() === this) {
             instanceRef.clear()
         }
+        GlobalStatusOverlayCoordinator.syncOverlayHosts(applicationContext, wantGlobalOverlay = true)
         super.onDestroy()
     }
 

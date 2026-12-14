@@ -49,7 +49,7 @@ data class LauncherPreferences(
     val shadeQsColumns: Int = 4,
     val shadeVibrationEnabled: Boolean = true,
     val shadeAllowOnLockScreen: Boolean = true,
-    val shadeCompactInFullscreen: Boolean = true,
+    val shadeCompactInFullscreen: Boolean = false,
     val statusBarEnabled: Boolean = true,
     val hideSystemStatusBar: Boolean = true,
     val statusBarShowNotifIcons: Boolean = true,

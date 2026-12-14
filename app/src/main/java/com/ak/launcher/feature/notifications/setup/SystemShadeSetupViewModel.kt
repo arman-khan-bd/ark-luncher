@@ -15,6 +15,7 @@ import com.ak.launcher.feature.notifications.PanelActionBarPosition
 import com.ak.launcher.feature.notifications.ShizukuBridge
 import com.ak.launcher.feature.notifications.ShizukuStatus
 import com.ak.launcher.feature.notifications.SystemPanelController
+import com.ak.launcher.feature.notifications.overlay.GlobalStatusOverlayCoordinator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -28,6 +29,7 @@ import kotlinx.coroutines.launch
 data class ShadePermissionState(
     val overlaySupported: Boolean = AkAccessibilityService.isGlobalOverlaySupported(),
     val accessibilityConnected: Boolean = false,
+    val drawOverAppsGranted: Boolean = false,
     val notificationAccessGranted: Boolean = false,
     val writeSettingsGranted: Boolean = false,
     val dndPolicyGranted: Boolean = false,
@@ -73,6 +75,11 @@ class SystemShadeSetupViewModel @Inject constructor(
         notificationRepository.refreshAccessStatus()
         shizukuBridge.refreshStatus()
         permissionState.value = readPermissions()
+        val p = uiState.value.preferences
+        GlobalStatusOverlayCoordinator.syncOverlayHosts(
+            context = context,
+            wantGlobalOverlay = p.statusBarEnabled || (p.globalShadeOverlayEnabled && p.notificationPanelEnabled),
+        )
     }
 
     private fun readPermissions(): ShadePermissionState {
@@ -80,6 +87,7 @@ class SystemShadeSetupViewModel @Inject constructor(
         return ShadePermissionState(
             overlaySupported = AkAccessibilityService.isGlobalOverlaySupported(),
             accessibilityConnected = AkAccessibilityService.isConnected(),
+            drawOverAppsGranted = GlobalStatusOverlayCoordinator.canDrawOverlays(context),
             notificationAccessGranted = notificationRepository.listenerAccessEnabled.value,
             writeSettingsGranted = sys.canWriteSystemSettings,
             dndPolicyGranted = sys.dndAccessGranted,
@@ -138,7 +146,11 @@ class SystemShadeSetupViewModel @Inject constructor(
     }
 
     fun previewGlobalPanel(): Boolean {
-        return AkAccessibilityService.openGlobalPanel()
+        return GlobalStatusOverlayCoordinator.openBestGlobalPanel()
+    }
+
+    fun openOverlayPermissionSettings() {
+        GlobalStatusOverlayCoordinator.openOverlayPermissionSettings(context)
     }
 
     fun openAppInfoForRestrictedSettings() {

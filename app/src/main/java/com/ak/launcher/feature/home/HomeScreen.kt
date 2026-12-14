@@ -299,6 +299,46 @@ fun HomeScreen(
                 }
             }
 
+            if (uiState.showGlobalBarPermissionHint) {
+                val hintShape = NotchedCornerShape(6.dp, 0.dp, 6.dp, 0.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(hintShape)
+                        .background(AkColors.NavyTranslucent, hintShape)
+                        .border(0.9.dp, tokens.accentColor, hintShape)
+                        .clickable { onOpenShadeSetup() }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "SHOW HUD BAR IN EVERY APP -> TAP SETUP",
+                        style = styles.consoleCaption,
+                        color = AkColors.Text,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "ENABLE",
+                            style = styles.consoleCaption,
+                            color = tokens.accentColor,
+                            modifier = Modifier
+                                .clickable { onOpenShadeSetup() }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                        Text(
+                            text = "X",
+                            style = styles.consoleCaption,
+                            color = AkColors.SoftCyan,
+                            modifier = Modifier
+                                .clickable { viewModel.dismissGlobalBarHint() }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+
             // Theme workspace (swipe down triggers swipeDownAction)
             Box(
                 modifier = Modifier

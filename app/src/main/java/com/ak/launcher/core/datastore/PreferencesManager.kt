@@ -130,7 +130,7 @@ class PreferencesManager @Inject constructor(
                 shadeQsColumns = (prefs[Keys.SHADE_QS_COLUMNS] ?: 4).coerceIn(3, 5),
                 shadeVibrationEnabled = prefs[Keys.SHADE_VIBRATION] ?: true,
                 shadeAllowOnLockScreen = prefs[Keys.SHADE_ALLOW_LOCKSCREEN] ?: true,
-                shadeCompactInFullscreen = prefs[Keys.SHADE_COMPACT_FULLSCREEN] ?: true,
+                shadeCompactInFullscreen = prefs[Keys.SHADE_COMPACT_FULLSCREEN] ?: false,
                 statusBarEnabled = prefs[Keys.STATUS_BAR_ENABLED] ?: true,
                 hideSystemStatusBar = prefs[Keys.HIDE_SYSTEM_STATUS_BAR] ?: true,
                 statusBarShowNotifIcons = prefs[Keys.STATUS_BAR_NOTIF_ICONS] ?: true,

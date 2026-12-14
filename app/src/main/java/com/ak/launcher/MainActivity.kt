@@ -29,6 +29,7 @@ import com.ak.launcher.core.system.DeviceTelemetry
 import com.ak.launcher.core.system.DeviceTelemetryRepository
 import com.ak.launcher.feature.notifications.AkCustomStatusBar
 import com.ak.launcher.feature.notifications.NotificationRepository
+import com.ak.launcher.feature.notifications.overlay.GlobalStatusOverlayCoordinator
 import com.ak.launcher.feature.widgets.data.AppWidgetHostManager
 import com.ak.launcher.navigation.AkNavHost
 import dagger.hilt.android.AndroidEntryPoint
@@ -52,11 +53,12 @@ class MainActivity : FragmentActivity() {
     private var pendingRoute by mutableStateOf<String?>(null)
     private var openShadeSignal by mutableIntStateOf(0)
     private var navigateHomeForShadeSignal by mutableIntStateOf(0)
+    private var wantGlobalOverlayActive = true
 
     override fun onResume() {
         super.onResume()
         AkAccessibilityService.onLauncherForegroundChanged(true)
-        AkAccessibilityService.ensureOverlayTriggerAttached()
+        GlobalStatusOverlayCoordinator.syncOverlayHosts(this, wantGlobalOverlayActive)
         notificationRepository.refreshAccessStatus()
     }
 
@@ -88,7 +90,14 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            val globalBarShowing by AkAccessibilityService.globalStatusBarShowingFlow.collectAsStateWithLifecycle()
+            val wantOverlay = prefs.statusBarEnabled ||
+                (prefs.globalShadeOverlayEnabled && prefs.notificationPanelEnabled)
+            LaunchedEffect(wantOverlay) {
+                wantGlobalOverlayActive = wantOverlay
+                GlobalStatusOverlayCoordinator.syncOverlayHosts(this@MainActivity, wantOverlay)
+            }
+
+            val globalBarShowing by GlobalStatusOverlayCoordinator.globalBarVisibleFlow.collectAsStateWithLifecycle()
             val showInLauncherBar = prefs.statusBarEnabled && !globalBarShowing
             val barResId = resources.getIdentifier("status_bar_height", "dimen", "android")
             val barPx = if (barResId > 0) resources.getDimensionPixelSize(barResId) else 0
@@ -128,7 +137,7 @@ class MainActivity : FragmentActivity() {
                                 heightDp = barHeightDpInt.dp,
                                 opaqueCover = prefs.hideSystemStatusBar,
                                 onStatusBarTap = {
-                                    if (!AkAccessibilityService.openGlobalPanel()) {
+                                    if (!GlobalStatusOverlayCoordinator.openBestGlobalPanel()) {
                                         openShadeSignal++
                                         navigateHomeForShadeSignal++
                                     }
@@ -143,7 +152,7 @@ class MainActivity : FragmentActivity() {
                                                 dragY += dy
                                                 if (dragY > 56f) {
                                                     dragY = -999f
-                                                    if (!AkAccessibilityService.openGlobalPanel()) {
+                                                    if (!GlobalStatusOverlayCoordinator.openBestGlobalPanel()) {
                                                         openShadeSignal++
                                                         navigateHomeForShadeSignal++
                                                     }

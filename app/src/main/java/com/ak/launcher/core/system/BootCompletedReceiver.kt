@@ -3,18 +3,22 @@ package com.ak.launcher.core.system
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.ak.launcher.core.datastore.PreferencesManager
+import com.ak.launcher.feature.notifications.overlay.GlobalStatusOverlayCoordinator
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface BootReceiverEntryPoint {
     fun appLayoutRepository(): AppLayoutRepository
+    fun preferencesManager(): PreferencesManager
 }
 
 /**
@@ -34,7 +38,10 @@ class BootCompletedReceiver : BroadcastReceiver() {
                         BootReceiverEntryPoint::class.java,
                     )
                     entryPoint.appLayoutRepository().reconcileWithInstalledApps()
-                    AkAccessibilityService.ensureOverlayTriggerAttached()
+                    val prefs = entryPoint.preferencesManager().preferencesFlow.first()
+                    val wantOverlay = prefs.statusBarEnabled ||
+                        (prefs.globalShadeOverlayEnabled && prefs.notificationPanelEnabled)
+                    GlobalStatusOverlayCoordinator.syncOverlayHosts(context.applicationContext, wantOverlay)
                 } catch (_: Throwable) {
                     // Never crash broadcast receiver on locked/booting storage
                 } finally {

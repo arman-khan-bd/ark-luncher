@@ -589,10 +589,16 @@ fun AdvancedSettingsScreen(
                                 onClick = viewModel::openNotificationListenerSettings,
                             )
                             AkCommandRow(
-                                command = "Accessibility Overlay (Global Shade, Power & Lock)",
+                                command = "Accessibility Overlay (Global Bar, Shade, Power & Lock)",
                                 metaTag = if (p.accessibilityPower) "ENABLED" else "SETUP",
                                 active = p.accessibilityPower,
                                 onClick = onOpenShadeSetup,
+                            )
+                            AkCommandRow(
+                                command = "Display Over Other Apps (Show Bar in Every App)",
+                                metaTag = if (p.drawOverApps) "GRANTED" else "ALLOW",
+                                active = p.drawOverApps,
+                                onClick = viewModel::openOverlayPermissionSettings,
                             )
                             AkCommandRow(
                                 command = "App Usage Access (App Usage Gauge)",

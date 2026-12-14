@@ -3,6 +3,7 @@ package com.ak.launcher.feature.home
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.content.Context
 import com.ak.launcher.core.database.dao.CommandMacroDao
 import com.ak.launcher.core.database.dao.CustomCommandDao
 import com.ak.launcher.core.database.dao.HomeWidgetDao
@@ -48,6 +49,7 @@ import com.ak.launcher.feature.notifications.NotificationShadeSummary
 import com.ak.launcher.feature.notifications.PanelActionBarPosition
 import com.ak.launcher.feature.notifications.PanelActionId
 import com.ak.launcher.feature.notifications.PanelActionSpecRegistry
+import com.ak.launcher.feature.notifications.overlay.GlobalStatusOverlayCoordinator
 import com.ak.launcher.feature.notifications.QsDispatchOutcome
 import com.ak.launcher.feature.notifications.QsTileId
 import com.ak.launcher.feature.notifications.QsTileSpecRegistry
@@ -59,6 +61,7 @@ import com.ak.launcher.feature.search.UniversalSearchResult
 import com.ak.launcher.feature.widgets.data.MediaControlRepository
 import com.ak.launcher.feature.widgets.data.MediaControlState
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.channels.Channel
@@ -88,6 +91,7 @@ sealed interface HomeNavigationEvent {
 
 @HiltViewModel
 class HomeViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val preferencesManager: PreferencesManager,
     pinnedAppDao: PinnedAppDao,
     private val customCommandDao: CustomCommandDao,
@@ -113,7 +117,10 @@ class HomeViewModel @Inject constructor(
     private val appLockArmed = MutableStateFlow(false)
     private val accessibilityPromptMessage = MutableStateFlow<String?>(null)
     private val showSystemLogPanel = MutableStateFlow(false)
-    private val globalShadeConnected = MutableStateFlow(AkAccessibilityService.isGlobalOverlayReady())
+    private val globalShadeConnected = MutableStateFlow(
+        GlobalStatusOverlayCoordinator.isAnyOverlayModeGranted(context),
+    )
+    private val dismissedGlobalBarHint = MutableStateFlow(false)
     private val manualControlsOverride = MutableStateFlow<SystemControlsSnapshot?>(null)
     private val notificationFilterTab = MutableStateFlow(NotificationFilterTab.ALL)
     private val panelMediaState = MutableStateFlow(mediaControlRepository.readState())
@@ -400,6 +407,7 @@ class HomeViewModel @Inject constructor(
         val searchResults: List<UniversalSearchResult>,
         val focusPrompt: HomeTileEntity?,
         val quickPicker: CommandQuickPicker?,
+        val globalBarHintDismissed: Boolean,
     )
 
     private val systemBundleFlow = combine(
@@ -517,9 +525,11 @@ class HomeViewModel @Inject constructor(
         showUniversalSearch,
         universalSearchQuery,
         universalResultsFlow,
-        combine(focusBlockedPromptTile, quickPicker) { focus, picker -> focus to picker },
-    ) { bootDone, showSearch, searchQ, results, (focusPrompt, picker) ->
-        ExtrasBundle(bootDone, showSearch, searchQ, results, focusPrompt, picker)
+        combine(focusBlockedPromptTile, quickPicker, dismissedGlobalBarHint) { focus, picker, hintOff ->
+            Triple(focus, picker, hintOff)
+        },
+    ) { bootDone, showSearch, searchQ, results, (focusPrompt, picker, hintOff) ->
+        ExtrasBundle(bootDone, showSearch, searchQ, results, focusPrompt, picker, hintOff)
     }
 
     private val prefsAndLayoutFlow = combine(
@@ -576,7 +586,10 @@ class HomeViewModel @Inject constructor(
             showAccessibilityPrompt = sys.accessPromptMsg != null,
             accessibilityPromptMessage = sys.accessPromptMsg.orEmpty(),
             showSystemLogPanel = panel.showPanel,
-            globalShadeConnected = panel.globalShadeConnected && prefs.globalShadeOverlayEnabled,
+            globalShadeConnected = panel.globalShadeConnected,
+            showGlobalBarPermissionHint = prefs.statusBarEnabled &&
+                !panel.globalShadeConnected &&
+                !extras.globalBarHintDismissed,
             notificationAccessEnabled = panel.listenerEnabled,
             notificationGroups = panel.groups,
             silentNotificationGroups = panel.silentGroups,
@@ -631,7 +644,7 @@ class HomeViewModel @Inject constructor(
 
     fun refreshDefaultHomeAndApps() {
         isDefaultHome.value = actionController.isDefaultHomeLauncher()
-        globalShadeConnected.value = AkAccessibilityService.isGlobalOverlayReady()
+        globalShadeConnected.value = GlobalStatusOverlayCoordinator.isAnyOverlayModeGranted(context)
         notificationRepository.refreshAccessStatus()
         manualControlsOverride.value = systemPanelController.readSnapshot()
         panelMediaState.value = mediaControlRepository.readState()
@@ -737,14 +750,17 @@ class HomeViewModel @Inject constructor(
 
     fun openSystemLogPanel() {
         if (!uiState.value.notificationPanelEnabled) return
-        val connected = AkAccessibilityService.isGlobalOverlayReady()
+        val connected = GlobalStatusOverlayCoordinator.isAnyOverlayModeGranted(context)
         globalShadeConnected.value = connected
         notificationRepository.refreshAccessStatus()
         manualControlsOverride.value = systemPanelController.readSnapshot()
         panelMediaState.value = mediaControlRepository.readState()
         viewModelScope.launch {
             val prefs = preferencesManager.preferencesFlow.first()
-            if (connected && prefs.globalShadeOverlayEnabled && AkAccessibilityService.openGlobalPanel()) {
+            if (connected &&
+                (prefs.globalShadeOverlayEnabled || prefs.statusBarEnabled) &&
+                GlobalStatusOverlayCoordinator.openBestGlobalPanel()
+            ) {
                 return@launch
             }
             showSystemLogPanel.value = true
@@ -1114,6 +1130,10 @@ class HomeViewModel @Inject constructor(
 
     fun dismissAccessibilityPrompt() {
         accessibilityPromptMessage.value = null
+    }
+
+    fun dismissGlobalBarHint() {
+        dismissedGlobalBarHint.value = true
     }
 
     fun openAccessibilitySettings() {

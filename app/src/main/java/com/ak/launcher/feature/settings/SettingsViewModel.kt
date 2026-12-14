@@ -1,5 +1,6 @@
 package com.ak.launcher.feature.settings
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -29,9 +30,11 @@ import com.ak.launcher.feature.home.MacroParser
 import com.ak.launcher.feature.notifications.NotificationRepository
 import com.ak.launcher.feature.notifications.PanelActionBarPosition
 import com.ak.launcher.feature.notifications.SystemPanelController
+import com.ak.launcher.feature.notifications.overlay.GlobalStatusOverlayCoordinator
 import com.ak.launcher.feature.widgets.data.AppUsageRepository
 import com.ak.launcher.feature.widgets.data.CalendarRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +56,7 @@ data class PermissionStatusSummary(
     val dndPolicy: Boolean = false,
     val usageStats: Boolean = false,
     val phoneState: Boolean = false,
+    val drawOverApps: Boolean = false,
 )
 
 data class SettingsUiState(
@@ -68,6 +72,7 @@ data class SettingsUiState(
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val preferencesManager: PreferencesManager,
     private val customCommandDao: CustomCommandDao,
     private val commandMacroDao: CommandMacroDao,
@@ -156,6 +161,7 @@ class SettingsViewModel @Inject constructor(
             dndPolicy = sys.dndAccessGranted,
             usageStats = appUsageRepository.hasUsageAccess(),
             phoneState = simTelemetryRepository.hasPhoneStatePermission(),
+            drawOverApps = GlobalStatusOverlayCoordinator.canDrawOverlays(context),
         )
     }
 
@@ -243,6 +249,7 @@ class SettingsViewModel @Inject constructor(
     fun createHomeRoleIntent() = actionController.createRequestHomeRoleIntent()
     fun openNotificationListenerSettings() = notificationRepository.openNotificationListenerSettings()
     fun openAccessibilitySettings() = actionController.openAccessibilitySettings()
+    fun openOverlayPermissionSettings() = GlobalStatusOverlayCoordinator.openOverlayPermissionSettings(context)
     fun openWriteSettings() = systemPanelController.openWriteSettingsPermission()
     fun openDndSettings() = systemPanelController.openDndPolicySettings()
     fun openUsageAccessSettings() = appUsageRepository.openUsageAccessSettings()

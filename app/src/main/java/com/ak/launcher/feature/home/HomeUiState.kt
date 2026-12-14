@@ -67,6 +67,7 @@ data class HomeUiState(
     val accessibilityPromptMessage: String = "POWER DIALOG REQUIRES OPTIONAL ACCESSIBILITY",
     val showSystemLogPanel: Boolean = false,
     val globalShadeConnected: Boolean = false,
+    val showGlobalBarPermissionHint: Boolean = false,
     val notificationAccessEnabled: Boolean = false,
     val notificationGroups: List<AppNotificationGroup> = emptyList(),
     val silentNotificationGroups: List<AppNotificationGroup> = emptyList(),
